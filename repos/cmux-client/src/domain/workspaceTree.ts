@@ -155,6 +155,21 @@ export function pickDefaultSurface(surfaces: SurfaceNode[]): SurfaceNode | null 
   return surfaces.find((s) => s.selected) ?? surfaces[0] ?? null;
 }
 
+/**
+ * Surface to show when (re)entering a workspace: the tab the user last viewed there if it still
+ * exists, otherwise cmux's own active tab / the first one.
+ */
+export function pickSurfaceForWorkspace(
+  surfaces: SurfaceNode[],
+  rememberedIdentity: string | null | undefined,
+): SurfaceNode | null {
+  if (rememberedIdentity) {
+    const match = surfaces.find((s) => surfaceIdentity(s) === rememberedIdentity);
+    if (match) return match;
+  }
+  return pickDefaultSurface(surfaces);
+}
+
 /** Picks the active workspace or falls back to the first one. */
 export function pickDefaultWorkspace(workspaces: WorkspaceNode[]): WorkspaceNode | null {
   if (workspaces.length === 0) return null;

@@ -8,6 +8,7 @@ import type { WorkspaceNode } from "../protocol/rpc";
 import {
   clearSurfaceUnreadInWorkspaces,
   mergeWorkspaces,
+  pickSurfaceForWorkspace,
   totalUnreadNotifications,
 } from "./workspaceTree";
 
@@ -130,5 +131,31 @@ describe("unread notification badges and cached syncing UI", () => {
       expect(svgHtml).toContain("<svg");
       expect(svgHtml).not.toContain("<img");
     }
+  });
+});
+
+describe("pickSurfaceForWorkspace", () => {
+  const surf = (id: string, selected = false) =>
+    ({
+      id,
+      ref: `surface:${id}`,
+      title: id,
+      surface_type: "terminal",
+      selected,
+      focused: false,
+    }) as const;
+
+  it("restores the remembered tab", () => {
+    const tabs = [surf("a", true), surf("b"), surf("c")];
+    expect(pickSurfaceForWorkspace(tabs, "b")?.id).toBe("b");
+    expect(pickSurfaceForWorkspace(tabs, "c")?.id).toBe("c");
+  });
+
+  it("falls back to cmux's active tab, then the first, when nothing usable is remembered", () => {
+    const tabs = [surf("a"), surf("b", true)];
+    expect(pickSurfaceForWorkspace(tabs, undefined)?.id).toBe("b");
+    expect(pickSurfaceForWorkspace(tabs, "closed-tab")?.id).toBe("b");
+    expect(pickSurfaceForWorkspace([surf("a"), surf("b")], null)?.id).toBe("a");
+    expect(pickSurfaceForWorkspace([], "a")).toBeNull();
   });
 });

@@ -156,7 +156,25 @@ export async function handleDemoRpc<T = unknown>(
     case RPC_METHODS.TERMINAL_PASTE:
     case RPC_METHODS.TERMINAL_SCROLL:
     case RPC_METHODS.TERMINAL_VIEWPORT:
-    case RPC_METHODS.TERMINAL_SUBSCRIBE:
+    case RPC_METHODS.TERMINAL_SUBSCRIBE: {
+      // A real gateway pushes the screen right after subscribing; do the same so the terminal
+      // is not empty in demo mode.
+      const surfaceId = (params?.surface_id as string) || "surf-term";
+      if (eventEmitter) {
+        setTimeout(() => {
+          const payload: TerminalReplayPayload = {
+            surface_id: surfaceId,
+            columns: 80,
+            rows: 24,
+            mode: "mobile",
+            render_grid: DEMO_RENDER_GRID,
+          };
+          eventEmitter(RPC_EVENTS.TERMINAL_UPDATE, payload);
+        }, 300);
+      }
+      return { ok: true } as T;
+    }
+
     case RPC_METHODS.TERMINAL_UNSUBSCRIBE:
     case RPC_METHODS.CLIENT_VIEWING:
     case RPC_METHODS.CHAT_UNSUBSCRIBE:

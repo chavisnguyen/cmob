@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef } from "react";
 import "@xterm/xterm/css/xterm.css";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, TextSelect } from "lucide-react";
 import type { TerminalReplayPayload } from "../../protocol/rpc";
 import { useTerminalController } from "../../state/useTerminalController";
 import { TerminalAccessoryBar } from "./TerminalAccessoryBar";
 import { TerminalToolbar } from "./TerminalToolbar";
+import { loadTerminalEngine } from "./terminalEngine";
+import { useWtermInstance } from "./useWtermInstance";
 import { useXtermInstance } from "./useXtermInstance";
+
+// Chosen once per page load, so the hook below is the same on every render.
+const TERMINAL_ENGINE = loadTerminalEngine();
+const useTerminalInstance = TERMINAL_ENGINE === "wterm" ? useWtermInstance : useXtermInstance;
+const IS_WTERM = TERMINAL_ENGINE === "wterm";
 
 interface RawTerminalViewProps {
   surfaceId: string;
@@ -49,6 +56,8 @@ export function RawTerminalView({
     surfaceHostRef,
     gridDims,
     showScrollBottomPill,
+    selectionHold,
+    releaseSelectionHold,
     fitScale,
     userScale,
     panOffset,
@@ -65,7 +74,7 @@ export function RawTerminalView({
     handleTouchStart,
     handleTouchMove,
     handleTouchEnd,
-  } = useXtermInstance({
+  } = useTerminalInstance({
     surfaceId,
     viewportMode: controller.viewportMode,
     viewportModeRef: controller.viewportModeRef,
@@ -130,7 +139,9 @@ export function RawTerminalView({
 
   return (
     <div
-      className="flex flex-col h-full bg-bg text-fg font-mono select-none overflow-hidden"
+      className={`flex flex-col h-full bg-bg text-fg font-mono overflow-hidden ${
+        IS_WTERM ? "select-text" : "select-none"
+      }`}
       aria-label={surfaceTitle}
     >
       {!isDesktop && statusToolbar}
@@ -142,7 +153,11 @@ export function RawTerminalView({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         className={`flex-1 relative min-h-0 bg-bg overflow-hidden ${
-          isDesktop ? "select-text" : "touch-none"
+          isDesktop
+            ? "select-text"
+            : IS_WTERM && controller.viewportMode === "mobile"
+              ? ""
+              : "touch-none"
         }`}
       >
         <div
@@ -157,8 +172,8 @@ export function RawTerminalView({
           }
           className={
             controller.viewportMode === "mobile"
-              ? "w-full h-full cmux-xterm-host"
-              : "inline-block min-w-full min-h-full cmux-xterm-host"
+              ? `w-full h-full ${IS_WTERM ? "cmux-wterm-host" : "cmux-xterm-host"}`
+              : `inline-block min-w-full min-h-full ${IS_WTERM ? "cmux-wterm-host" : "cmux-xterm-host"}`
           }
         />
 
@@ -166,6 +181,23 @@ export function RawTerminalView({
           <div className="absolute top-2 right-3 px-2 py-0.5 rounded bg-surface border border-line-strong text-fg text-[11px] font-sans font-medium shadow">
             {controller.pasteNotice}
           </div>
+        )}
+
+        {selectionHold && (
+          <button
+            type="button"
+            onTouchStart={(event) => event.stopPropagation()}
+            onTouchEnd={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              releaseSelectionHold();
+            }}
+            className="absolute top-2 left-1/2 -translate-x-1/2 h-7 px-3 flex items-center gap-1.5 rounded-full bg-surface text-fg text-[11.5px] font-medium shadow-lg border border-line-strong z-10 font-sans"
+          >
+            <TextSelect className="w-3.5 h-3.5" />
+            <span>Live updates paused · tap to resume</span>
+          </button>
         )}
 
         {showScrollBottomPill && (

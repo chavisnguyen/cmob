@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import {
   clampDesktopPan,
   computeDesktopFitScale,
@@ -8,33 +7,7 @@ import {
 } from "../../domain/terminalState";
 import { XTERM_PADDING_PX } from "../../state/useTerminalController";
 import type { TerminalGridModes } from "./renderGridToAnsi";
-
-const DEFAULT_CELL_WIDTH = 7.2;
-const DEFAULT_CELL_HEIGHT = 15.6;
-
-interface XtermWithCore {
-  _core?: {
-    _renderService?: {
-      dimensions?: {
-        css?: {
-          cell?: { width?: number; height?: number };
-        };
-      };
-    };
-  };
-}
-
-export function readXtermCellMetrics(term: XtermTerminal | null): {
-  cellWidth: number;
-  cellHeight: number;
-} {
-  if (!term) return { cellWidth: DEFAULT_CELL_WIDTH, cellHeight: DEFAULT_CELL_HEIGHT };
-  const cell = (term as unknown as XtermWithCore)._core?._renderService?.dimensions?.css?.cell;
-  return {
-    cellWidth: cell?.width && cell.width > 0 ? cell.width : DEFAULT_CELL_WIDTH,
-    cellHeight: cell?.height && cell.height > 0 ? cell.height : DEFAULT_CELL_HEIGHT,
-  };
-}
+import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
 
 export function useTerminalViewportGestures({
   viewportRef,
@@ -46,7 +19,7 @@ export function useTerminalViewportGestures({
   onSyncMobileViewport,
 }: {
   viewportRef: React.RefObject<HTMLDivElement | null>;
-  termRef: React.RefObject<XtermTerminal | null>;
+  termRef: React.RefObject<TerminalHandle | null>;
   modesRef: React.RefObject<TerminalGridModes>;
   viewportMode: TerminalViewportMode;
   viewportModeRef: React.RefObject<TerminalViewportMode>;
@@ -90,7 +63,10 @@ export function useTerminalViewportGestures({
     if (!container) return null;
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const { cellWidth, cellHeight } = readXtermCellMetrics(termRef.current);
+    const { cellWidth, cellHeight } = termRef.current?.cellMetrics() ?? {
+      cellWidth: DEFAULT_CELL_WIDTH,
+      cellHeight: DEFAULT_CELL_HEIGHT,
+    };
     return computeMobileGridDimensions({
       viewportWidth: rect.width - XTERM_PADDING_PX * 2,
       viewportHeight: rect.height - XTERM_PADDING_PX * 2,
@@ -115,11 +91,9 @@ export function useTerminalViewportGestures({
       }
 
       const rect = container.getBoundingClientRect();
-      const { cellWidth } = readXtermCellMetrics(term);
+      const { cellWidth } = term.cellMetrics();
       const cols = colsOverride ?? term.cols;
-      const screenWidth =
-        term.element?.querySelector<HTMLElement>(".xterm-screen")?.offsetWidth ?? 0;
-      const scrollWidth = term.element?.scrollWidth ?? 0;
+      const { screenWidth, scrollWidth, scrollHeight } = term.contentSize();
       const nextFitScale = computeDesktopFitScale({
         viewportWidth: rect.width,
         cols,
@@ -131,8 +105,8 @@ export function useTerminalViewportGestures({
       const clamped = clampDesktopPan({
         panX: panOffsetRef.current.x,
         panY: panOffsetRef.current.y,
-        contentWidth: term.element?.scrollWidth ?? cellWidth * cols,
-        contentHeight: term.element?.scrollHeight ?? rect.height,
+        contentWidth: scrollWidth || cellWidth * cols,
+        contentHeight: scrollHeight || rect.height,
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         totalScale: nextFitScale * userScaleRef.current,
@@ -241,12 +215,13 @@ export function useTerminalViewportGestures({
         ),
       );
       const rect = container.getBoundingClientRect();
-      const { cellWidth } = readXtermCellMetrics(term);
+      const { cellWidth } = term.cellMetrics();
+      const { scrollWidth, scrollHeight } = term.contentSize();
       const clamped = clampDesktopPan({
         panX: panOffsetRef.current.x,
         panY: panOffsetRef.current.y,
-        contentWidth: term.element?.scrollWidth ?? cellWidth * term.cols,
-        contentHeight: term.element?.scrollHeight ?? rect.height,
+        contentWidth: scrollWidth || cellWidth * term.cols,
+        contentHeight: scrollHeight || rect.height,
         viewportWidth: rect.width,
         viewportHeight: rect.height,
         totalScale: fitScaleRef.current * nextUserScale,
@@ -263,12 +238,13 @@ export function useTerminalViewportGestures({
 
       if (viewportMode === "desktop" && userScaleRef.current > 1.02) {
         const rect = container.getBoundingClientRect();
-        const { cellWidth } = readXtermCellMetrics(term);
+        const { cellWidth } = term.cellMetrics();
+        const { scrollWidth, scrollHeight } = term.contentSize();
         const clamped = clampDesktopPan({
           panX: gestureRef.current.startPanX + deltaX,
           panY: gestureRef.current.startPanY + deltaY,
-          contentWidth: term.element?.scrollWidth ?? cellWidth * term.cols,
-          contentHeight: term.element?.scrollHeight ?? rect.height,
+          contentWidth: scrollWidth || cellWidth * term.cols,
+          contentHeight: scrollHeight || rect.height,
           viewportWidth: rect.width,
           viewportHeight: rect.height,
           totalScale: fitScaleRef.current * userScaleRef.current,

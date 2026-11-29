@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   computeIsViewingSurface,
   matchesSurfaceId,
-  pickDefaultSurface,
+  pickSurfaceForWorkspace,
   reconcileSelection,
   surfaceIdentity,
   viewForSelection,
@@ -61,6 +61,19 @@ export function useNavigationShell({
   useEffect(() => {
     selectedSurfaceRef.current = selectedSurface;
   }, [selectedSurface]);
+
+  // Last tab the user was on per workspace, so switching away and back restores it (desktop).
+  const lastSurfaceByWorkspaceRef = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (!selectedWorkspace || !selectedSurface) return;
+    const identity = surfaceIdentity(selectedSurface);
+    // Only remember surfaces that really belong to the selected workspace; during a
+    // workspace switch the two pieces of state can briefly disagree.
+    if (selectedWorkspace.surfaces.some((s) => surfaceIdentity(s) === identity)) {
+      lastSurfaceByWorkspaceRef.current.set(selectedWorkspace.id, identity);
+    }
+  }, [selectedWorkspace, selectedSurface]);
 
   useEffect(() => {
     activeViewRef.current = activeView;
@@ -169,7 +182,8 @@ export function useNavigationShell({
       selectedWorkspaceRef.current = ws;
       setSelectedWorkspace(ws);
       if (isDesktop) {
-        const surf = pickDefaultSurface(ws.surfaces);
+        const remembered = lastSurfaceByWorkspaceRef.current.get(ws.id);
+        const surf = pickSurfaceForWorkspace(ws.surfaces, remembered);
         selectedSurfaceRef.current = surf;
         setSelectedSurface(surf);
         setActiveView("detail");

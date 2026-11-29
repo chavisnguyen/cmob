@@ -1,0 +1,14 @@
+/* App-specific look for the wterm engine (mirrors `.cmux-xterm-host .xterm` padding). */
+.cmux-wterm-host .wterm {
+  padding: 6px;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  scrollbar-width: none;
+}
+
+.cmux-wterm-host .wterm::-webkit-scrollbar {
+  display: none;
+}

@@ -11,9 +11,42 @@ import {
 } from "../../domain/terminalState";
 import type { RenderGridData, TerminalReplayPayload } from "../../protocol/rpc";
 import { convertRenderGridToAnsi, type TerminalGridModes } from "./renderGridToAnsi";
-import { readXtermCellMetrics, useTerminalViewportGestures } from "./useTerminalViewportGestures";
+import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
+import { useTerminalViewportGestures } from "./useTerminalViewportGestures";
 
-export { readXtermCellMetrics };
+interface XtermWithCore {
+  _core?: {
+    _renderService?: { dimensions?: { css?: { cell?: { width?: number; height?: number } } } };
+  };
+}
+
+export function readXtermCellMetrics(term: XtermTerminal | null): {
+  cellWidth: number;
+  cellHeight: number;
+} {
+  if (!term) return { cellWidth: DEFAULT_CELL_WIDTH, cellHeight: DEFAULT_CELL_HEIGHT };
+  const cell = (term as unknown as XtermWithCore)._core?._renderService?.dimensions?.css?.cell;
+  return {
+    cellWidth: cell?.width && cell.width > 0 ? cell.width : DEFAULT_CELL_WIDTH,
+    cellHeight: cell?.height && cell.height > 0 ? cell.height : DEFAULT_CELL_HEIGHT,
+  };
+}
+
+function xtermHandle(term: XtermTerminal): TerminalHandle {
+  return {
+    get cols() {
+      return term.cols;
+    },
+    focus: () => term.focus(),
+    scrollLines: (lines) => term.scrollLines(lines),
+    cellMetrics: () => readXtermCellMetrics(term),
+    contentSize: () => ({
+      screenWidth: term.element?.querySelector<HTMLElement>(".xterm-screen")?.offsetWidth ?? 0,
+      scrollWidth: term.element?.scrollWidth ?? 0,
+      scrollHeight: term.element?.scrollHeight ?? 0,
+    }),
+  };
+}
 
 const FIXED_FONT_SIZE = 12;
 const TERMINAL_FONT_FAMILY =
@@ -48,6 +81,7 @@ export function useXtermInstance({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const surfaceHostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XtermTerminal | null>(null);
+  const handleRef = useRef<TerminalHandle | null>(null);
   const modesRef = useRef<TerminalGridModes>({
     altScreen: false,
     applicationCursorKeysMode: false,
@@ -74,7 +108,7 @@ export function useXtermInstance({
     handleTouchEnd,
   } = useTerminalViewportGestures({
     viewportRef,
-    termRef,
+    termRef: handleRef,
     modesRef,
     viewportMode,
     viewportModeRef,
@@ -222,6 +256,7 @@ export function useXtermInstance({
     });
 
     termRef.current = term;
+    handleRef.current = xtermHandle(term);
     requestAnimationFrame(() => recomputeDesktopTransform());
 
     return () => {
@@ -232,6 +267,7 @@ export function useXtermInstance({
       webglAddon?.dispose();
       term.dispose();
       termRef.current = null;
+      handleRef.current = null;
     };
   }, [
     surfaceId,
@@ -279,6 +315,8 @@ export function useXtermInstance({
     surfaceHostRef,
     gridDims,
     showScrollBottomPill,
+    selectionHold: false,
+    releaseSelectionHold: () => {},
     fitScale,
     userScale,
     panOffset,

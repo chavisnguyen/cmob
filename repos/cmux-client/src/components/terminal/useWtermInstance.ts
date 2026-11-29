@@ -1,0 +1,413 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { WTerm } from "@wterm/dom";
+import {
+  accumulateWheelLines,
+  applyStickyModifiersToText,
+  computeRenderGridFingerprint,
+  normalizeWheelDeltaPx,
+  type StickyModifierLatch,
+  type TerminalViewportMode,
+} from "../../domain/terminalState";
+import type { RenderGridData, TerminalReplayPayload } from "../../protocol/rpc";
+import { convertRenderGridToAnsi, type TerminalGridModes } from "./renderGridToAnsi";
+import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
+import { useTerminalViewportGestures } from "./useTerminalViewportGestures";
+
+const FIXED_FONT_SIZE = 12;
+const LINE_HEIGHT = 1.25;
+const TERMINAL_FONT_FAMILY =
+  '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+const PALETTE_KEYS = [
+  "black",
+  "red",
+  "green",
+  "yellow",
+  "blue",
+  "magenta",
+  "cyan",
+  "white",
+  "brightBlack",
+  "brightRed",
+  "brightGreen",
+  "brightYellow",
+  "brightBlue",
+  "brightMagenta",
+  "brightCyan",
+  "brightWhite",
+] as const;
+
+/** True when the document selection is a non-empty range that starts inside `host`. */
+function hasSelectionInside(host: HTMLElement): boolean {
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode) return false;
+  return host.contains(selection.anchorNode);
+}
+
+function scrollElementTo(el: HTMLElement, top: number): void {
+  el.scrollTop = top;
+}
+
+function measureCell(el: HTMLElement): { cellWidth: number; cellHeight: number } {
+  const probe = document.createElement("span");
+  probe.textContent = "M".repeat(20);
+  probe.style.cssText =
+    "position:absolute;visibility:hidden;white-space:pre;pointer-events:none;left:-9999px;top:0";
+  el.appendChild(probe);
+  const width = probe.getBoundingClientRect().width / 20;
+  probe.remove();
+  const row = el.querySelector<HTMLElement>(".term-row");
+  const height = row?.getBoundingClientRect().height ?? FIXED_FONT_SIZE * LINE_HEIGHT;
+  return {
+    cellWidth: width > 0 ? width : DEFAULT_CELL_WIDTH,
+    cellHeight: height > 0 ? height : DEFAULT_CELL_HEIGHT,
+  };
+}
+
+/**
+ * wterm (DOM text + libghostty core) twin of `useXtermInstance`: same inputs and return shape, so
+ * `RawTerminalView` can switch engines. DOM text makes native touch selection/copy possible; since
+ * any write clears a selection, incoming frames are held while the user has one.
+ */
+export function useWtermInstance({
+  surfaceId,
+  viewportMode,
+  viewportModeRef,
+  ctrlLatchRef,
+  altLatchRef,
+  consumeLatches,
+  onSendBytes,
+  onSendPaste,
+  onSendScroll,
+  onSyncMobileViewport,
+}: {
+  surfaceId: string;
+  viewportMode: TerminalViewportMode;
+  viewportModeRef: React.RefObject<TerminalViewportMode>;
+  ctrlLatchRef: React.RefObject<StickyModifierLatch>;
+  altLatchRef: React.RefObject<StickyModifierLatch>;
+  consumeLatches: () => void;
+  onSendBytes: (bytes: string) => Promise<void>;
+  onSendPaste: (text: string) => Promise<void>;
+  onSendScroll: (deltaLines: number) => Promise<void>;
+  onSyncMobileViewport: () => void;
+}) {
+  const [gridDims, setGridDims] = useState<{ cols: number; rows: number }>({ cols: 80, rows: 24 });
+  const [showScrollBottomPill, setShowScrollBottomPill] = useState(false);
+  const [selectionHold, setSelectionHold] = useState(false);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const surfaceHostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<WTerm | null>(null);
+  const handleRef = useRef<TerminalHandle | null>(null);
+  const modesRef = useRef<TerminalGridModes>({
+    altScreen: false,
+    applicationCursorKeysMode: false,
+    bracketedPasteMode: false,
+    mouseTrackingMode: "none",
+    sgrMouseMode: false,
+    sgrMousePixelsMode: false,
+  });
+  const lastAppliedKeyRef = useRef("");
+  const lastThemeKeyRef = useRef("");
+  const wheelAccPxRef = useRef(0);
+  const holdRef = useRef(false);
+  const pendingPayloadRef = useRef<TerminalReplayPayload | undefined>(undefined);
+  const applyRef = useRef<(payload: TerminalReplayPayload | undefined) => void>(() => {});
+  const cellCacheRef = useRef<{ cellWidth: number; cellHeight: number } | null>(null);
+
+  const gestures = useTerminalViewportGestures({
+    viewportRef,
+    termRef: handleRef,
+    modesRef,
+    viewportMode,
+    viewportModeRef,
+    onSendScroll,
+    onSyncMobileViewport,
+  });
+  const { recomputeDesktopTransform } = gestures;
+
+  const applyReplayPayload = useCallback(
+    (payload: TerminalReplayPayload | undefined) => {
+      if (!payload) return;
+      if (payload.surface_id && payload.surface_id !== surfaceId) return;
+      if (!payload.render_grid) return;
+      const term = termRef.current;
+      // Engine still loading, or the user is selecting text: keep only the newest frame.
+      if (!term || holdRef.current) {
+        pendingPayloadRef.current = payload;
+        return;
+      }
+
+      const grid: RenderGridData = payload.render_grid;
+      const frameKey = computeRenderGridFingerprint(grid, payload);
+      if (frameKey === lastAppliedKeyRef.current) return;
+      lastAppliedKeyRef.current = frameKey;
+
+      const converted = convertRenderGridToAnsi(grid);
+      modesRef.current = converted.modes;
+      const themeKey = `${converted.theme.foreground ?? ""}:${converted.theme.background ?? ""}:${converted.theme.cursor ?? ""}`;
+      if (themeKey !== lastThemeKeyRef.current) {
+        lastThemeKeyRef.current = themeKey;
+        const style = term.element.style;
+        const theme = converted.theme as Record<string, string | undefined>;
+        if (theme.foreground) style.setProperty("--term-fg", theme.foreground);
+        if (theme.background) style.setProperty("--term-bg", theme.background);
+        if (theme.cursor) style.setProperty("--term-cursor", theme.cursor);
+        PALETTE_KEYS.forEach((key, index) => {
+          const value = theme[key];
+          if (value) style.setProperty(`--term-color-${index}`, value);
+        });
+      }
+
+      if (term.cols !== converted.columns || term.rows !== converted.rows) {
+        term.resize(converted.columns, converted.rows);
+      }
+      setGridDims((prev) =>
+        prev.cols === converted.columns && prev.rows === converted.rows
+          ? prev
+          : { cols: converted.columns, rows: converted.rows },
+      );
+
+      term.write(converted.ansiPayload);
+      if (converted.modes.altScreen) setShowScrollBottomPill(false);
+      requestAnimationFrame(() => recomputeDesktopTransform(converted.columns));
+    },
+    [surfaceId, recomputeDesktopTransform],
+  );
+
+  useEffect(() => {
+    applyRef.current = applyReplayPayload;
+  }, [applyReplayPayload]);
+
+  useEffect(() => {
+    const host = surfaceHostRef.current;
+    if (!host) return;
+    lastAppliedKeyRef.current = "";
+    lastThemeKeyRef.current = "";
+    wheelAccPxRef.current = 0;
+    holdRef.current = false;
+    cellCacheRef.current = null;
+    setSelectionHold(false);
+    setShowScrollBottomPill(false);
+
+    let disposed = false;
+    let term: WTerm | null = null;
+    const cleanups: Array<() => void> = [];
+
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (!text) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void onSendPaste(text);
+    };
+    host.addEventListener("paste", onPaste, { capture: true });
+    cleanups.push(() => host.removeEventListener("paste", onPaste, { capture: true }));
+
+    void (async () => {
+      const [{ WTerm: WTermCtor }, { GhosttyCore }] = await Promise.all([
+        import("@wterm/dom"),
+        import("@wterm/ghostty"),
+      ]);
+      await import("./wtermStyles");
+      const core = await GhosttyCore.load({ scrollbackLines: 2000 });
+      if (disposed) return;
+
+      const el = document.createElement("div");
+      el.className = "w-full h-full";
+      host.appendChild(el);
+      el.style.setProperty("--term-font-family", TERMINAL_FONT_FAMILY);
+      el.style.setProperty("--term-font-size", `${FIXED_FONT_SIZE}px`);
+      el.style.setProperty("--term-line-height", String(LINE_HEIGHT));
+
+      const instance = new WTermCtor(el, {
+        core,
+        cols: 80,
+        rows: 24,
+        autoResize: false,
+        onData: (rawData) => {
+          const bytes = applyStickyModifiersToText(
+            rawData,
+            ctrlLatchRef.current,
+            altLatchRef.current,
+          );
+          consumeLatches();
+          void onSendBytes(bytes);
+        },
+      });
+      await instance.init();
+      if (disposed) {
+        instance.destroy();
+        return;
+      }
+      term = instance;
+
+      const handle: TerminalHandle = {
+        get cols() {
+          return instance.cols;
+        },
+        focus: () => instance.element.focus({ preventScroll: true }),
+        scrollLines: (lines) => {
+          scrollElementTo(
+            instance.element,
+            instance.element.scrollTop + lines * (cellCacheRef.current?.cellHeight ?? 15),
+          );
+        },
+        cellMetrics: () => {
+          cellCacheRef.current ??= measureCell(instance.element);
+          return cellCacheRef.current;
+        },
+        contentSize: () => ({
+          screenWidth: instance.element.querySelector<HTMLElement>(".term-grid")?.offsetWidth ?? 0,
+          scrollWidth: instance.element.scrollWidth,
+          scrollHeight: instance.element.scrollHeight,
+        }),
+      };
+      handleRef.current = handle;
+      termRef.current = instance;
+
+      const onScroll = () => {
+        if (modesRef.current.altScreen) {
+          setShowScrollBottomPill(false);
+          return;
+        }
+        const e = instance.element;
+        const atBottom = e.scrollHeight - e.scrollTop - e.clientHeight < 5;
+        setShowScrollBottomPill(!atBottom && e.scrollHeight > e.clientHeight + 5);
+      };
+      instance.element.addEventListener("scroll", onScroll, { passive: true });
+      cleanups.push(() => instance.element.removeEventListener("scroll", onScroll));
+
+      const onWheel = (event: WheelEvent) => {
+        if (!modesRef.current.altScreen && modesRef.current.mouseTrackingMode === "none") return;
+        const deltaPx = normalizeWheelDeltaPx(event.deltaY, event.deltaMode, 16);
+        const { lines, remainderPx } = accumulateWheelLines(wheelAccPxRef.current, deltaPx, 16);
+        wheelAccPxRef.current = remainderPx;
+        event.preventDefault();
+        event.stopPropagation();
+        if (lines !== 0) void onSendScroll(lines);
+      };
+      host.addEventListener("wheel", onWheel, { capture: true, passive: false });
+      cleanups.push(() => host.removeEventListener("wheel", onWheel, { capture: true }));
+
+      // Any write clears a selection, so hold incoming frames while one exists.
+      const onSelectionChange = () => {
+        const active = hasSelectionInside(host);
+        if (active === holdRef.current) return;
+        holdRef.current = active;
+        setSelectionHold(active);
+        if (!active && pendingPayloadRef.current) {
+          const pending = pendingPayloadRef.current;
+          pendingPayloadRef.current = undefined;
+          applyRef.current(pending);
+        }
+      };
+      document.addEventListener("selectionchange", onSelectionChange);
+      cleanups.push(() => document.removeEventListener("selectionchange", onSelectionChange));
+
+      // Frames that arrived while the engine was loading.
+      const pending = pendingPayloadRef.current;
+      pendingPayloadRef.current = undefined;
+      if (pending) applyRef.current(pending);
+      requestAnimationFrame(() => recomputeDesktopTransform());
+    })().catch((error: unknown) => {
+      console.warn("wterm failed to start:", error);
+      // Engine failed to load: leave the pane empty rather than crash the view.
+    });
+
+    return () => {
+      disposed = true;
+      for (const cleanup of cleanups) cleanup();
+      termRef.current = null;
+      handleRef.current = null;
+      term?.destroy();
+      host.replaceChildren();
+    };
+  }, [
+    surfaceId,
+    ctrlLatchRef,
+    altLatchRef,
+    consumeLatches,
+    onSendBytes,
+    onSendPaste,
+    onSendScroll,
+    recomputeDesktopTransform,
+  ]);
+
+  const scrollToBottom = useCallback(() => {
+    const el = termRef.current?.element;
+    if (el) scrollElementTo(el, el.scrollHeight);
+    setShowScrollBottomPill(false);
+  }, []);
+
+  const focusTerminal = useCallback(() => {
+    // Leave an active selection alone: tapping to place the caret would clear it.
+    if (holdRef.current) return;
+    termRef.current?.element.focus({ preventScroll: true });
+  }, []);
+
+  const dismissKeyboard = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+
+  const releaseSelectionHold = useCallback(() => {
+    termRef.current?.clearSelection();
+    document.getSelection()?.removeAllRanges();
+  }, []);
+
+  const resetLastAppliedKey = useCallback(() => {
+    lastAppliedKeyRef.current = "";
+  }, []);
+
+  const enableAutoScroll = useCallback(() => {
+    // wterm follows output while the viewport is pinned to the bottom.
+    const el = termRef.current?.element;
+    if (el && !modesRef.current.altScreen) scrollElementTo(el, el.scrollHeight);
+  }, []);
+
+  const getApplicationCursorKeysMode = useCallback(
+    () => modesRef.current.applicationCursorKeysMode,
+    [],
+  );
+
+  // The browser scrolls and selects natively; only alt-screen/mouse apps and the scaled
+  // "desktop" viewport need the custom touch handling.
+  const needsCustomTouch = () =>
+    viewportMode === "desktop" ||
+    modesRef.current.altScreen ||
+    modesRef.current.mouseTrackingMode !== "none";
+  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (needsCustomTouch()) gestures.handleTouchStart(event);
+  };
+  const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (needsCustomTouch()) gestures.handleTouchMove(event);
+  };
+  const handleTouchEnd = () => {
+    if (needsCustomTouch()) gestures.handleTouchEnd();
+  };
+
+  return {
+    viewportRef,
+    surfaceHostRef,
+    gridDims,
+    showScrollBottomPill,
+    selectionHold,
+    releaseSelectionHold,
+    fitScale: gestures.fitScale,
+    userScale: gestures.userScale,
+    panOffset: gestures.panOffset,
+    measureMobileGrid: gestures.measureMobileGrid,
+    applyReplayPayload,
+    resetLastAppliedKey,
+    enableAutoScroll,
+    getApplicationCursorKeysMode,
+    recomputeDesktopTransform: gestures.recomputeDesktopTransform,
+    resetDesktopZoom: gestures.resetDesktopZoom,
+    scrollToBottom,
+    focusTerminal,
+    dismissKeyboard,
+    handleTouchStart,
+    handleTouchMove,
+    handleTouchEnd,
+  };
+}
