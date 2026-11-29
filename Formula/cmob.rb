@@ -1,7 +1,7 @@
 class Cmob < Formula
   desc "Watch and control your cmux terminals and coding agents from a phone"
   homepage "https://github.com/chavisnguyen/cmob"
-  version "0.3.2"
+  version "0.3.3"
   license "MIT"
 
   # This file is generated from packaging/homebrew/cmob.rb.template by the
@@ -14,12 +14,12 @@ class Cmob < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.2/cmob-macos-arm64"
-      sha256 "d8793e078f4954749ba84b088d414a5668098fb508c870eb9bf58e18c345cdcc"
+      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.3/cmob-macos-arm64"
+      sha256 "9511691fed3a06e387100a97edd7108d29a0db8d5464e8cb893606c6af45b3d7"
     end
     on_intel do
-      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.2/cmob-macos-x64"
-      sha256 "620ba28ff64fd98f868210eec39d034e930317ea6e7e423e3320cb7540d04eb5"
+      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.3/cmob-macos-x64"
+      sha256 "545887b28eae05a03bab5df50f13a757cdcf4106e7f4b267ce7505be16568d3c"
     end
   end
 
