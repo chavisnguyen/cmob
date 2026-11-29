@@ -1,4 +1,5 @@
-import { Gauge, Loader2, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Flame, Gauge, Loader2, RefreshCw } from "lucide-react";
 import type { ProviderUsage, UsageSnapshot } from "../../protocol/rpc";
 import type { ConnectionState } from "../../transport/wsClient";
 import { AgentIcon } from "../common/AgentIcon";
@@ -220,6 +221,47 @@ export function UsageBody({
   );
 }
 
+type UsageSection = "usage" | "codeburn";
+
+const USAGE_SECTIONS: { id: UsageSection; label: string; Icon: typeof Gauge }[] = [
+  { id: "usage", label: "Usage", Icon: Gauge },
+  { id: "codeburn", label: "Codeburn", Icon: Flame },
+];
+
+function UsageSectionTabs({
+  value,
+  onChange,
+}: {
+  value: UsageSection;
+  onChange: (next: UsageSection) => void;
+}) {
+  return (
+    <div className="px-4 lg:px-8 pt-3 shrink-0">
+      <div
+        role="tablist"
+        aria-label="Usage sections"
+        className="grid grid-cols-2 gap-0.5 rounded-lg bg-sidebar border border-line p-0.5"
+      >
+        {USAGE_SECTIONS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={value === id}
+            onClick={() => onChange(id)}
+            className={`h-8 rounded-md inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium transition-colors ${
+              value === id ? "bg-raised text-fg" : "text-muted hover:text-fg"
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function UsageView({
   hostName,
   connState,
@@ -243,6 +285,8 @@ export function UsageView({
   hideHeader?: boolean;
   onRefresh: () => void;
 }) {
+  const [section, setSection] = useState<UsageSection>("usage");
+  const showUsage = section === "usage";
   return (
     <div className="flex flex-col h-full w-full max-w-4xl mx-auto bg-bg text-fg">
       {!hideHeader && (
@@ -254,18 +298,21 @@ export function UsageView({
               {snapshot ? ` · ${formatUpdatedAgo(snapshot.updated_at, now)}` : ""}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={connState !== "connected" || refreshing || loading}
-            className="w-7 h-7 rounded-[6px] hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40"
-            title="Refresh usage"
-            aria-label="Refresh usage"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loading ? "animate-spin" : ""}`} />
-          </button>
+          {showUsage && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={connState !== "connected" || refreshing || loading}
+              className="w-7 h-7 rounded-[6px] hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40"
+              title="Refresh usage"
+              aria-label="Refresh usage"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loading ? "animate-spin" : ""}`} />
+            </button>
+          )}
         </header>
       )}
+      <UsageSectionTabs value={section} onChange={setSection} />
 
       <div className="flex-1 overflow-y-auto scrollbar-sleek px-4 lg:px-8 py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] select-text">
         {hideHeader && (
@@ -274,26 +321,31 @@ export function UsageView({
               {hostName}
               {snapshot ? ` · ${formatUpdatedAgo(snapshot.updated_at, now)}` : ""}
             </div>
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={connState !== "connected" || refreshing || loading}
-              className="h-7 px-2.5 rounded-md bg-sidebar hover:bg-raised border border-line text-[12px] text-fg-soft inline-flex items-center gap-1.5 transition-colors disabled:opacity-40"
-            >
-              <RefreshCw className={`w-3 h-3 ${refreshing || loading ? "animate-spin" : ""}`} />
-              <span>Refresh</span>
-            </button>
+            {showUsage && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={connState !== "connected" || refreshing || loading}
+                className="h-7 px-2.5 rounded-md bg-sidebar hover:bg-raised border border-line text-[12px] text-fg-soft inline-flex items-center gap-1.5 transition-colors disabled:opacity-40"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshing || loading ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
+              </button>
+            )}
           </div>
         )}
-        <UsageBody
-          connState={connState}
-          snapshot={snapshot}
-          loading={loading}
-          error={error}
-          unsupported={unsupported}
-          now={now}
-        />
-        <SpendSection connState={connState} hostKey={hostName} />
+        {showUsage ? (
+          <UsageBody
+            connState={connState}
+            snapshot={snapshot}
+            loading={loading}
+            error={error}
+            unsupported={unsupported}
+            now={now}
+          />
+        ) : (
+          <SpendSection connState={connState} hostKey={hostName} />
+        )}
       </div>
     </div>
   );

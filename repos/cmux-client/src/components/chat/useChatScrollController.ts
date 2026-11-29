@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { TURN_LIST_GAP_PX, estimateTimelineItemHeight } from "../../domain/chat/heightEstimator";
+import {
+  SCROLLED_UP_PX,
+  decideFollow,
+  gestureReachesTranscript,
+  isUpwardGesture,
+  type ScrollNode,
+} from "../../domain/chat/scrollFollow";
 import type { ChatTimelineItem } from "../../domain/chat/types";
 
 function nowMs(): number {
@@ -44,6 +51,7 @@ export function useChatScrollController({
   const programmaticUntilRef = useRef(0);
   const userGestureUntilRef = useRef(0);
   const pendingAnchorRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
   const isDesktopRef = useRef(isDesktop);
 
   useEffect(() => {
@@ -132,12 +140,46 @@ export function useChatScrollController({
     [markProgrammaticScroll, virtualizer],
   );
 
-  // Track explicit user scroll gestures so layout shifts / item re-measurements never detach `isFollowing`.
+  // Track explicit user scroll gestures so layout shifts / item re-measurements never detach `isFollowing`,
+  // and so an upward gesture releases the tail immediately: while the agent streams, the app re-pins the
+  // list every few frames, which used to swallow the user's scroll and snap it back down.
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    let lastTouchY: number | null = null;
     const markUserGesture = () => {
       userGestureUntilRef.current = nowMs() + 900;
+    };
+    const releaseTail = () => {
+      // Nothing to scroll (content shorter than the viewport): keep following.
+      if (el.scrollHeight - el.clientHeight <= 1) return;
+      programmaticUntilRef.current = 0;
+      updateFollowing(false);
+    };
+    // Nested scrollers (tool output, code) own a gesture until they run out of room in its direction.
+    const owns = (target: EventTarget | null, direction: -1 | 1) =>
+      gestureReachesTranscript(
+        target instanceof Element ? (target as unknown as ScrollNode) : null,
+        el as unknown as ScrollNode,
+        direction,
+        (n) => getComputedStyle(n as unknown as Element),
+      );
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY === 0 || !owns(e.target, e.deltaY < 0 ? -1 : 1)) return;
+      markUserGesture();
+      if (isUpwardGesture("wheel", e.deltaY)) releaseTail();
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      lastTouchY = e.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY;
+      if (y === undefined) return;
+      const dy = lastTouchY === null ? 0 : y - lastTouchY;
+      lastTouchY = y;
+      if (dy !== 0 && !owns(e.target, dy > 0 ? -1 : 1)) return;
+      markUserGesture();
+      if (isUpwardGesture("touch", dy)) releaseTail();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -150,19 +192,22 @@ export function useChatScrollController({
         e.key === " "
       ) {
         markUserGesture();
+        if (e.key === "PageUp" || e.key === "Home" || e.key === "ArrowUp") releaseTail();
       }
     };
-    el.addEventListener("wheel", markUserGesture, { passive: true });
-    el.addEventListener("touchmove", markUserGesture, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("pointerdown", markUserGesture, { passive: true });
     window.addEventListener("keydown", onKeyDown, { passive: true });
     return () => {
-      el.removeEventListener("wheel", markUserGesture);
-      el.removeEventListener("touchmove", markUserGesture);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("pointerdown", markUserGesture);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [updateFollowing]);
 
   useLayoutEffect(() => {
     if (!isFollowingRef.current) return;
@@ -187,7 +232,8 @@ export function useChatScrollController({
     if (!contentEl && !scrollEl) return;
     const observer = new ResizeObserver(() => {
       updateScrollMargin();
-      if (isFollowingRef.current) scrollToTail("instant");
+      // Never fight an in-progress user gesture with a re-pin.
+      if (isFollowingRef.current && nowMs() > userGestureUntilRef.current) scrollToTail("instant");
     });
     if (contentEl) observer.observe(contentEl);
     if (scrollEl) observer.observe(scrollEl);
@@ -263,18 +309,29 @@ export function useChatScrollController({
     const container = scrollContainerRef.current;
     if (!container) return;
     const now = nowMs();
-    if (now <= programmaticUntilRef.current) return;
-
     const { scrollTop, scrollHeight, clientHeight } = container;
     const distanceToBottom = scrollHeight - (scrollTop + clientHeight);
+    const lastScrollTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = scrollTop;
     const userInteracted = now <= userGestureUntilRef.current;
 
-    if (distanceToBottom <= 60) {
+    const decision = decideFollow({
+      now,
+      programmaticUntil: programmaticUntilRef.current,
+      userGestureUntil: userGestureUntilRef.current,
+      scrollTop,
+      lastScrollTop,
+      distanceToBottom,
+      isFollowing: isFollowingRef.current,
+    });
+    if (decision === "ignore") return;
+
+    if (decision === "follow") {
       updateFollowing(true);
       setIsScrolledUp((prev) => (prev ? false : prev));
-    } else if (distanceToBottom > 80 && (userInteracted || !isFollowingRef.current)) {
+    } else if (decision === "detach") {
       updateFollowing(false);
-      setIsScrolledUp((prev) => (prev ? prev : true));
+      if (distanceToBottom > SCROLLED_UP_PX) setIsScrolledUp((prev) => (prev ? prev : true));
     }
 
     if (

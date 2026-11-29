@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Flame, Loader2, RefreshCw } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import type { SpendData, SpendPeriod } from "../../protocol/rpc";
 import type { ConnectionState } from "../../transport/wsClient";
 import {
@@ -147,7 +147,7 @@ export function SpendSection({
   connState: ConnectionState;
   hostKey: string;
 }) {
-  const [period, setPeriod] = useState<SpendPeriod>("month");
+  const [period, setPeriod] = useState<SpendPeriod>("today");
   const spend = useSpendSnapshot({ enabled: true, connState, hostKey, period });
 
   if (connState !== "connected" || spend.unsupported) return null;
@@ -155,7 +155,7 @@ export function SpendSection({
   // codeburn missing on the host: hide the section instead of nagging.
   if (snap?.status === "unavailable") {
     return (
-      <p className="mt-6 text-[11.5px] text-dim">
+      <p className="text-[11.5px] text-dim">
         Install <code>codeburn</code> on the host (<code>npm i -g codeburn</code>) to see daily and
         monthly spend here.
       </p>
@@ -164,16 +164,13 @@ export function SpendSection({
 
   const busy = spend.loading || spend.refreshing;
   return (
-    <section className="mt-6 space-y-3" aria-label="Spend">
+    <section className="space-y-3" aria-label="Codeburn spend">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-fg">
-          <Flame className="w-3.5 h-3.5 text-status-wait" />
-          Spend
-        </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 w-full justify-between">
           <div
             className="inline-flex rounded-md bg-sidebar border border-line p-0.5"
             role="tablist"
+            aria-label="Spend period"
           >
             {SPEND_PERIODS.map((p) => (
               <button
