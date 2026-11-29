@@ -34,24 +34,42 @@ export interface DesktopPanInput {
   totalScale: number;
 }
 
-export function viewportStorageKey(isDesktop: boolean): string {
+/** True when the primary pointer is a finger (phones and tablets, in any layout width). */
+export function isCoarsePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+
+export function viewportStorageKey(isDesktop: boolean, coarsePointer = isCoarsePointer()): string {
+  // Touch devices keep their own choice: older builds saved "desktop" for tablets in the wide
+  // layout, which would otherwise override the "fit to this device" default.
+  if (coarsePointer) return "cmux_terminal_viewport_mode_touch";
   return isDesktop ? "cmux_terminal_viewport_mode_desktop" : "cmux_terminal_viewport_mode";
 }
 
-export function resolveDefaultViewportMode(isDesktop: boolean): TerminalViewportMode {
+/**
+ * Touch devices default to "mobile": the Mac terminal is resized to fill this screen. Only a
+ * pointer-driven desktop layout mirrors the Mac's own size.
+ */
+export function resolveDefaultViewportMode(
+  isDesktop: boolean,
+  coarsePointer = isCoarsePointer(),
+): TerminalViewportMode {
+  if (coarsePointer) return "mobile";
   return isDesktop ? "desktop" : "mobile";
 }
 
 export function loadSavedViewportMode(
   isDesktop: boolean,
   storage?: Pick<Storage, "getItem"> | null,
+  coarsePointer = isCoarsePointer(),
 ): TerminalViewportMode {
-  const fallback = resolveDefaultViewportMode(isDesktop);
+  const fallback = resolveDefaultViewportMode(isDesktop, coarsePointer);
   const store =
     storage !== undefined ? storage : typeof localStorage !== "undefined" ? localStorage : null;
   if (!store) return fallback;
   try {
-    const saved = store.getItem(viewportStorageKey(isDesktop));
+    const saved = store.getItem(viewportStorageKey(isDesktop, coarsePointer));
     if (saved === "desktop" || saved === "mobile") {
       return saved;
     }

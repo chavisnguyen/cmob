@@ -13,6 +13,7 @@ import {
   computeRenderGridFingerprint,
   encodeAccessoryKey,
   loadSavedViewportMode,
+  viewportStorageKey,
 } from "./terminalState";
 
 describe("terminalState & notificationCenter domain rules", () => {
@@ -92,6 +93,12 @@ describe("terminalState & notificationCenter domain rules", () => {
     const emptyStorage = { getItem: () => null };
     expect(loadSavedViewportMode(true, emptyStorage)).toBe("desktop");
     expect(loadSavedViewportMode(false, emptyStorage)).toBe("mobile");
+    // Touch devices (tablets in the wide layout included) fit the Mac terminal to their screen.
+    expect(loadSavedViewportMode(true, emptyStorage, true)).toBe("mobile");
+    const savedDesktop = { getItem: () => "desktop" };
+    expect(loadSavedViewportMode(true, savedDesktop, true)).toBe("desktop");
+    expect(viewportStorageKey(true, true)).toBe(viewportStorageKey(false, true));
+    expect(viewportStorageKey(true, true)).not.toBe(viewportStorageKey(true, false));
   });
 
   it("emits DECCKM (?1h/?1l) and bracketed paste (?2004h/?2004l) ANSI sequences", () => {

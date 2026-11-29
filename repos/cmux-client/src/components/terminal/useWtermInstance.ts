@@ -47,7 +47,17 @@ function scrollElementTo(el: HTMLElement, top: number): void {
   el.scrollTop = top;
 }
 
+/** wterm publishes the cell size it measured itself as `--term-cell-width/--term-row-height`. */
+function readPublishedCell(el: HTMLElement): { cellWidth: number; cellHeight: number } | null {
+  const style = getComputedStyle(el);
+  const width = parseFloat(style.getPropertyValue("--term-cell-width"));
+  const height = parseFloat(style.getPropertyValue("--term-row-height"));
+  return width > 0 && height > 0 ? { cellWidth: width, cellHeight: height } : null;
+}
+
 function measureCell(el: HTMLElement): { cellWidth: number; cellHeight: number } {
+  const published = readPublishedCell(el);
+  if (published) return published;
   const probe = document.createElement("span");
   probe.textContent = "M".repeat(20);
   probe.style.cssText =
@@ -114,6 +124,10 @@ export function useWtermInstance({
   const pendingPayloadRef = useRef<TerminalReplayPayload | undefined>(undefined);
   const applyRef = useRef<(payload: TerminalReplayPayload | undefined) => void>(() => {});
   const cellCacheRef = useRef<{ cellWidth: number; cellHeight: number } | null>(null);
+  const syncViewportRef = useRef(onSyncMobileViewport);
+  useEffect(() => {
+    syncViewportRef.current = onSyncMobileViewport;
+  }, [onSyncMobileViewport]);
 
   const gestures = useTerminalViewportGestures({
     viewportRef,
@@ -253,8 +267,9 @@ export function useWtermInstance({
             instance.element.scrollTop + lines * (cellCacheRef.current?.cellHeight ?? 15),
           );
         },
+        // Not cached: the font can finish loading after the first measurement.
         cellMetrics: () => {
-          cellCacheRef.current ??= measureCell(instance.element);
+          cellCacheRef.current = measureCell(instance.element);
           return cellCacheRef.current;
         },
         contentSize: () => ({
@@ -309,7 +324,15 @@ export function useWtermInstance({
       const pending = pendingPayloadRef.current;
       pendingPayloadRef.current = undefined;
       if (pending) applyRef.current(pending);
-      requestAnimationFrame(() => recomputeDesktopTransform());
+      // The PTY size sent before wterm existed used default cell metrics; measure again now and
+      // once fonts are in, so the Mac terminal is resized to exactly fill this screen.
+      const resync = () => {
+        if (disposed) return;
+        syncViewportRef.current();
+        recomputeDesktopTransform();
+      };
+      requestAnimationFrame(resync);
+      void document.fonts?.ready.then(resync);
     })().catch((error: unknown) => {
       console.warn("wterm failed to start:", error);
       // Engine failed to load: leave the pane empty rather than crash the view.
