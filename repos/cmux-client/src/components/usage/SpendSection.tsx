@@ -50,9 +50,19 @@ function RankList({
   );
 }
 
-function DailyBars({ data, period, asOf }: { data: SpendData; period: SpendPeriod; asOf: number }) {
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** `2026-11-29` → `11-29 Sun` (weekday from the local calendar date). */
+function dayLabel(date: string): { md: string; weekday: string } {
+  const [y, m, d] = date.split("-").map(Number);
+  const weekday = Number.isFinite(y) ? (WEEKDAYS[new Date(y, m - 1, d).getDay()] ?? "") : "";
+  return { md: date.slice(5), weekday };
+}
+
+/** One row per day, newest first, with the exact cost next to a proportional bar. */
+function DailyCost({ data, period, asOf }: { data: SpendData; period: SpendPeriod; asOf: number }) {
   const days = useMemo(
-    () => dailyForPeriod(data.daily, period, new Date(asOf)),
+    () => dailyForPeriod(data.daily, period, new Date(asOf)).toReversed(),
     [data.daily, period, asOf],
   );
   const max = Math.max(0, ...days.map((d) => d.cost));
@@ -61,20 +71,31 @@ function DailyBars({ data, period, asOf }: { data: SpendData; period: SpendPerio
   return (
     <div className="space-y-1.5">
       <h3 className="text-[11px] uppercase tracking-wider text-dim">Daily cost</h3>
-      <div className="flex items-end gap-[3px] h-20" role="img" aria-label="Daily cost bar chart">
-        {days.map((d) => (
-          <div
-            key={d.date}
-            className="flex-1 min-w-0 rounded-t-[2px] bg-status-wait/80 hover:bg-status-wait"
-            style={{ height: `${Math.max(barPercent(d.cost, max), 2)}%` }}
-            title={`${d.date} · ${formatCost(sym, d.cost)} · ${formatTokens(d.input_tokens + d.output_tokens)} tokens`}
-          />
-        ))}
-      </div>
-      <div className="flex justify-between text-[10.5px] text-dim font-mono">
-        <span>{days[0].date.slice(5)}</span>
-        <span>{days[days.length - 1].date.slice(5)}</span>
-      </div>
+      <ul className="space-y-1">
+        {days.map((d) => {
+          const { md, weekday } = dayLabel(d.date);
+          return (
+            <li
+              key={d.date}
+              className="flex items-center gap-2"
+              title={`${d.date} · ${formatTokens(d.input_tokens + d.output_tokens)} tokens · ${d.calls} calls`}
+            >
+              <span className="w-[68px] shrink-0 text-[11.5px] font-mono text-dim">
+                {md} <span className="text-[10.5px]">{weekday}</span>
+              </span>
+              <div className="flex-1 min-w-0 h-2 rounded-full bg-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-status-wait/80"
+                  style={{ width: `${barPercent(d.cost, max)}%` }}
+                />
+              </div>
+              <span className="w-[64px] shrink-0 text-right text-[12px] font-mono tabular-nums text-fg">
+                {formatCost(sym, d.cost)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -104,7 +125,7 @@ function SpendBody({ data, period, asOf }: { data: SpendData; period: SpendPerio
         />
         <Stat label="Sessions" value={data.sessions.toLocaleString("en-US")} />
       </div>
-      <DailyBars data={data} period={period} asOf={asOf} />
+      <DailyCost data={data} period={period} asOf={asOf} />
       <RankList
         title="By provider"
         rows={data.providers.map((p) => ({
