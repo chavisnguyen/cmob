@@ -20,7 +20,7 @@ export function resolveTerminalEngine(
   return { engine: asEngine(stored) ?? fallback, persist: null };
 }
 
-export const DEFAULT_TERMINAL_ENGINE: TerminalEngine = "xterm";
+export const DEFAULT_TERMINAL_ENGINE: TerminalEngine = "wterm";
 
 /** Reads the engine once per page load (the hook choice in `RawTerminalView` must not change). */
 export function loadTerminalEngine(): TerminalEngine {
