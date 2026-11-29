@@ -43,6 +43,18 @@ function hasSelectionInside(host: HTMLElement): boolean {
   return host.contains(selection.anchorNode);
 }
 
+/**
+ * wterm pins the element height to the initial row count once (`_lockHeight` at init, autoResize
+ * off) and never updates it on `resize()`, so a bigger grid would scroll inside a short box with
+ * blank space below. Re-pin it to `rows` after every resize.
+ */
+function lockElementHeight(el: HTMLElement, rows: number): void {
+  const style = getComputedStyle(el);
+  const rowHeight = parseFloat(style.getPropertyValue("--term-row-height")) || 17;
+  const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  el.style.height = `${rows * rowHeight + padding}px`;
+}
+
 function scrollElementTo(el: HTMLElement, top: number): void {
   el.scrollTop = top;
 }
@@ -176,6 +188,7 @@ export function useWtermInstance({
       if (term.cols !== converted.columns || term.rows !== converted.rows) {
         term.resize(converted.columns, converted.rows);
       }
+      lockElementHeight(term.element, converted.rows);
       setGridDims((prev) =>
         prev.cols === converted.columns && prev.rows === converted.rows
           ? prev
@@ -328,6 +341,7 @@ export function useWtermInstance({
       // once fonts are in, so the Mac terminal is resized to exactly fill this screen.
       const resync = () => {
         if (disposed) return;
+        lockElementHeight(instance.element, instance.rows);
         syncViewportRef.current();
         recomputeDesktopTransform();
       };
