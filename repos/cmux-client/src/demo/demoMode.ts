@@ -269,6 +269,20 @@ export async function handleDemoRpc<T = unknown>(
       } as T;
     }
 
+    case RPC_METHODS.MARKDOWN_READ: {
+      const rel = typeof params?.path === "string" ? params.path : "";
+      const path = rel || "/Users/demo/projects/cmux-mobile/README.md";
+      return {
+        path,
+        name: path.split("/").pop() ?? path,
+        size: 200,
+        mtime_ms: 1,
+        unchanged: false,
+        truncated: false,
+        content: `# cmux-mobile\n\nA cmux **markdown tab**, rendered on the phone.\n\n- Opens the file behind the tab\n- Live-reloads when it changes\n\n| Tab | Shows |\n|---|---|\n| README.md | this page |\n\nSee [the guide](docs/guide.md).`,
+      } as T;
+    }
+
     case RPC_METHODS.USAGE_SPEND: {
       const now = Date.now();
       const zero = {

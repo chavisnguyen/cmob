@@ -6,6 +6,7 @@ import { GhosttyCore } from "@wterm/ghostty";
 import "@wterm/dom/src/terminal.css";
 import "@xterm/xterm/css/xterm.css";
 import { DEMO_RENDER_GRID } from "../../../demo/demoData";
+import type { RenderGridData } from "../../../protocol/rpc";
 import { convertRenderGridToAnsi } from "../renderGridToAnsi";
 
 /**
@@ -150,6 +151,38 @@ export default function TerminalLab() {
     tick();
   }, []);
 
+  /** Applies full-screen frames the way the app does (clear + rewrite everything) and times them. */
+  const benchFrames = useCallback(async (scrollbackRows: number) => {
+    const cols = 59;
+    const rows = 41;
+    const spans = (count: number, offset: number) =>
+      Array.from({ length: count }, (_, row) => [
+        { row, column: 0, style_id: 1, text: `${offset + row} `.padEnd(8, " ") },
+        { row, column: 8, style_id: 0, text: "x".repeat(cols - 10) },
+      ]).flat();
+    const grid: RenderGridData = {
+      ...DEMO_RENDER_GRID,
+      columns: cols,
+      rows,
+      scrollback_rows: scrollbackRows,
+      scrollback_spans: spans(scrollbackRows, 0),
+      row_spans: spans(rows, scrollbackRows),
+      styles: [{ id: 0 }, { id: 1, foreground: "#38bdf8", bold: true }],
+    };
+    const payload = convertRenderGridToAnsi(grid).ansiPayload;
+    const times: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const start = performance.now();
+      writeRef.current(payload);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      times.push(performance.now() - start);
+    }
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    setFps(
+      `${scrollbackRows}+${rows} rows × ${cols}: avg ${avg.toFixed(1)} ms/frame, max ${Math.max(...times).toFixed(1)} ms`,
+    );
+  }, []);
+
   const copyViaApi = useCallback(async () => {
     const text = selectionRef.current();
     try {
@@ -177,6 +210,20 @@ export default function TerminalLab() {
         ))}
         <button type="button" onClick={flood} className="h-7 px-2.5 rounded-md border border-line">
           Flood 2000
+        </button>
+        <button
+          type="button"
+          onClick={() => void benchFrames(0)}
+          className="h-7 px-2.5 rounded-md border border-line"
+        >
+          Bench 41 rows
+        </button>
+        <button
+          type="button"
+          onClick={() => void benchFrames(500)}
+          className="h-7 px-2.5 rounded-md border border-line"
+        >
+          Bench +500 scrollback
         </button>
         <button
           type="button"

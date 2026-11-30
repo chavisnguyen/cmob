@@ -64,6 +64,35 @@ describe("terminalState & notificationCenter domain rules", () => {
     ).not.toBe(fpBase);
   });
 
+  it("ignores cmux's idle render_revision ticks but not painted changes", () => {
+    const fpBase = computeRenderGridFingerprint(baseGrid, { mode: "mobile" });
+    // cmux bumps these several times a second on an unchanged screen.
+    expect(
+      computeRenderGridFingerprint(
+        { ...baseGrid, render_revision: 6, terminal_theme_revision: 9 } as RenderGridData,
+        { mode: "mobile" },
+      ),
+    ).toBe(fpBase);
+    expect(
+      computeRenderGridFingerprint(
+        { ...baseGrid, row_spans: [{ row: 0, column: 0, style_id: 0, text: "$ lsx" }] },
+        { mode: "mobile" },
+      ),
+    ).not.toBe(fpBase);
+    expect(
+      computeRenderGridFingerprint(
+        { ...baseGrid, styles: [{ id: 1, foreground: "#ff0000" }] },
+        { mode: "mobile" },
+      ),
+    ).not.toBe(fpBase);
+    expect(
+      computeRenderGridFingerprint(
+        { ...baseGrid, terminal_background: "#000000" },
+        { mode: "mobile" },
+      ),
+    ).not.toBe(fpBase);
+  });
+
   it("encodes sticky Ctrl and Alt modifiers on arrow keys in both accessory bar and xterm onData", () => {
     expect(encodeAccessoryKey("up", false, "once", "off")).toBe("\x1b[1;5A");
     expect(encodeAccessoryKey("down", true, "locked", "off")).toBe("\x1b[1;5B");

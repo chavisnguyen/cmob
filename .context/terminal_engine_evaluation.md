@@ -32,3 +32,10 @@ Recipe: open the app against a real gateway, run `yes | head -2000` in a tab and
 ## Known limits
 - Scrollback is whatever the gateway sends in `render_grid` (500 rows requested); real history needs a raw PTY stream (Orca model, `.context/orca_companion_analysis.md:253`).
 - wterm issue #297: copying past mounted rows loses soft-wrap joining.
+
+## Idle frame churn (measured 2026-11-30, throwaway gateway on :18099 against a scratch cmux surface)
+- Idle surface, nothing typed: **25 frames / 4 s, 654 KB** (≈26 KB each with 240 scrollback rows). Consecutive frames differ only in `render_grid.render_revision` and `terminal_theme_revision`.
+- Cause: `terminal_replay_fingerprint` (`services/terminal_stream.rs`) and the client `computeRenderGridFingerprint` both keyed on `render_revision`. Fix: gateway fingerprints painted content (spans, scrollback spans, styles, modes, theme colours, cursor incl. style/blink); client drops `render_revision`.
+- After: **2 frames / 4 s, 52 KB**; echo of typed text 14 ms p50 / 18 ms p95 (20/20 seen).
+- Server round trip was never the bottleneck: input RPC ack p50 6 ms, echo visible p50 15 ms (before fix).
+- Live frames carry at most 240 scrollback rows (`anchor: viewport`); `anchor: screen` returns the requested 500.

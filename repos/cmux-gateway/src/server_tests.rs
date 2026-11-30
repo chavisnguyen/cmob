@@ -212,6 +212,28 @@ fn terminal_fingerprint_and_allowlists() {
         }
     });
     assert_ne!(terminal_replay_fingerprint(&base, "mobile"), terminal_replay_fingerprint(&base, "desktop"));
+
+    // cmux ticks these counters on an idle screen; they must not look like a new frame.
+    let fp = terminal_replay_fingerprint(&base, "mobile");
+    let mut idle_tick = base.clone();
+    idle_tick["render_grid"]["render_revision"] = serde_json::json!(11);
+    idle_tick["render_grid"]["terminal_theme_revision"] = serde_json::json!(999);
+    assert_eq!(terminal_replay_fingerprint(&idle_tick, "mobile"), fp);
+
+    // Painted content, style table, cursor shape and modes still do.
+    let mut typed = base.clone();
+    typed["render_grid"]["row_spans"] =
+        serde_json::json!([{ "row": 3, "column": 0, "style_id": 0, "text": "x" }]);
+    assert_ne!(terminal_replay_fingerprint(&typed, "mobile"), fp);
+    let mut restyled = base.clone();
+    restyled["render_grid"]["styles"] = serde_json::json!([{ "id": 1, "foreground": "#fff" }]);
+    assert_ne!(terminal_replay_fingerprint(&restyled, "mobile"), fp);
+    let mut bar_cursor = base.clone();
+    bar_cursor["render_grid"]["cursor"]["style"] = serde_json::json!("bar");
+    assert_ne!(terminal_replay_fingerprint(&bar_cursor, "mobile"), fp);
+    let mut mouse_on = base.clone();
+    mouse_on["render_grid"]["modes"] = serde_json::json!([{ "ansi": false, "code": 1000, "on": true }]);
+    assert_ne!(terminal_replay_fingerprint(&mouse_on, "mobile"), fp);
     assert!(host_allowed("127.0.0.1:8088") && host_allowed("mac.tail1234.ts.net") && !host_allowed("evil.test"));
     assert!(origin_allowed("https://chavisnguyen.github.io", Some("127.0.0.1:8088")));
     assert!(!origin_allowed("https://attacker.github.io", None));

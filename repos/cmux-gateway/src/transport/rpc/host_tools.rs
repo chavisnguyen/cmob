@@ -2,7 +2,7 @@
 
 use crate::protocol::{
     JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_GIT_DIFF, METHOD_GIT_STATUS,
-    METHOD_FILE_READ, METHOD_HOST_STATUS, METHOD_UPLOAD_IMAGE, METHOD_USAGE_GET, METHOD_USAGE_SPEND,
+    METHOD_FILE_READ, METHOD_HOST_STATUS, METHOD_MARKDOWN_READ, METHOD_UPLOAD_IMAGE, METHOD_USAGE_GET, METHOD_USAGE_SPEND,
 };
 use crate::server::AppState;
 use crate::transport::rpc::workspace::workspace_dir;
@@ -60,6 +60,44 @@ pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<Json
                 Ok(Err(e)) => JsonRpcResponse::error(
                     Some(req.id.clone()),
                     JsonRpcError::invalid_params(e.message()),
+                ),
+                Err(e) => JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                ),
+            }
+        }
+        METHOD_MARKDOWN_READ => {
+            // The file behind a cmux markdown tab. `path` (optional) is a link inside that
+            // document, resolved against the tab file's own directory.
+            let Some(surface_id) = req
+                .params
+                .get("surface_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            else {
+                return Some(JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::invalid_params("Missing surface_id parameter"),
+                ));
+            };
+            let rel = req.params.get("path").and_then(|v| v.as_str()).map(str::to_string);
+            let since = req.params.get("since_mtime_ms").and_then(|v| v.as_u64());
+            let read = tokio::task::spawn_blocking(move || {
+                let file = crate::services::markdown_surface::markdown_path_for_surface(&surface_id)
+                    .map_err(|e| e.message().to_string())?;
+                crate::services::file_read::read_markdown_surface_file(&file, rel.as_deref(), since)
+                    .map_err(|e| e.message())
+            })
+            .await;
+            match read {
+                Ok(Ok(file)) => {
+                    JsonRpcResponse::result_value(req.id.clone(), serde_json::to_value(file).unwrap())
+                }
+                Ok(Err(message)) => JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::invalid_params(message),
                 ),
                 Err(e) => JsonRpcResponse::error(
                     Some(req.id.clone()),

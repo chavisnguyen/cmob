@@ -302,3 +302,6 @@ Source: `repos/cmux-gateway/src/services/file_read.rs`, `repos/cmux-gateway/src/
 
 ## `mobile.chat.readImage` + event `user-image` (added 2026-11-27)
 Event `{kind:"user-image", image_id, media_type}` follows the `user` event of a user turn. `mobile.chat.readImage {surface_id, session_id, image_id}` → `{media_type, data(base64)}`. See `.context/image_view.md`.
+
+### `mobile.markdown.read` (0.3.8)
+Params `{ "surface_id": string, "path"?: string, "since_mtime_ms"?: number }`. Result: same shape as `mobile.file.read` (`path` absolute, `unchanged` when `since_mtime_ms` matches). Resolves the markdown tab's file from cmux's session snapshot; see `.context/cmux_markdown_surface.md`.

@@ -53,6 +53,7 @@ export const RPC_METHODS = {
   USAGE_GET: "mobile.usage.get",
   USAGE_SPEND: "mobile.usage.spend",
   FILE_READ: "mobile.file.read",
+  MARKDOWN_READ: "mobile.markdown.read",
   CHAT_READ_IMAGE: "mobile.chat.readImage",
 } as const;
 

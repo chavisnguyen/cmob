@@ -52,11 +52,35 @@ pub fn trigger_terminal_wakeup(notify: &Arc<Notify>, delayed_pending: &Arc<Atomi
     }
 }
 
+/// Hash of everything a client paints from a render grid. cmux bumps `render_revision` and
+/// `terminal_theme_revision` several times per second even on an idle screen; fingerprinting those
+/// counters pushed an identical ~26 KB frame ~6x/s. Content is compared instead.
+fn render_grid_content_hash(rg: &serde_json::Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for key in [
+        "row_spans",
+        "scrollback_spans",
+        "styles",
+        "modes",
+        "cleared_rows",
+        "terminal_background",
+        "terminal_foreground",
+        "terminal_config_theme",
+    ] {
+        if let Some(value) = rg.get(key) {
+            key.hash(&mut hasher);
+            serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 pub fn terminal_replay_fingerprint(payload: &serde_json::Value, mode: &str) -> String {
     let rg = &payload["render_grid"];
     let size_state = &payload["size_state"];
     let epoch = rg.get("render_epoch").and_then(|val| val.as_str()).unwrap_or("");
-    let rev = rg.get("render_revision").and_then(|val| val.as_u64()).unwrap_or(0);
+    let content = render_grid_content_hash(rg);
     let row_rev = rg.get("row_space_revision").and_then(|val| val.as_u64()).unwrap_or(0);
     let state_seq = rg.get("state_seq").and_then(|val| val.as_u64()).unwrap_or(0);
     let cols = rg.get("columns").and_then(|val| val.as_u64()).unwrap_or(0);
@@ -66,9 +90,11 @@ pub fn terminal_replay_fingerprint(payload: &serde_json::Value, mode: &str) -> S
     let cursor_row = rg["cursor"].get("row").and_then(|val| val.as_u64()).unwrap_or(0);
     let cursor_col = rg["cursor"].get("column").and_then(|val| val.as_u64()).unwrap_or(0);
     let cursor_vis = rg["cursor"].get("visible").and_then(|val| val.as_bool()).unwrap_or(true);
+    let cursor_style = rg["cursor"].get("style").and_then(|val| val.as_str()).unwrap_or("");
+    let cursor_blink = rg["cursor"].get("blinking").and_then(|val| val.as_bool()).unwrap_or(false);
     let ss_cols = size_state.get("cols").and_then(|val| val.as_u64()).unwrap_or(0);
     let ss_rows = size_state.get("rows").and_then(|val| val.as_u64()).unwrap_or(0);
-    format!("{mode}|{epoch}|{rev}|{row_rev}|{state_seq}|{cols}x{rows}|{screen}|{sb_rows}|{cursor_row},{cursor_col},{cursor_vis}|{ss_cols}x{ss_rows}")
+    format!("{mode}|{epoch}|{content:x}|{row_rev}|{state_seq}|{cols}x{rows}|{screen}|{sb_rows}|{cursor_row},{cursor_col},{cursor_vis},{cursor_style},{cursor_blink}|{ss_cols}x{ss_rows}")
 }
 
 /// Manages `mobile.terminal.subscribe` / `mobile.terminal.unsubscribe` without blocking the WS `select!` loop.

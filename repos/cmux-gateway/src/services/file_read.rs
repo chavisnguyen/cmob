@@ -78,6 +78,46 @@ pub fn read_workspace_file(
         return Err(FileReadError::OutsideWorkspace);
     }
 
+    let path = canon
+        .strip_prefix(&root_canon)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| canon.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    read_allowed(&canon, path, since_mtime_ms)
+}
+
+/// Reads the markdown/text file behind a cmux markdown tab (`file`, taken from cmux's own session
+/// snapshot, so the user already opened it on the Mac) or a file inside that file's directory
+/// (`rel`, for links within the document). `path` in the result is always absolute so the viewer
+/// can resolve further relative links.
+pub fn read_markdown_surface_file(
+    file: &Path,
+    rel: Option<&str>,
+    since_mtime_ms: Option<u64>,
+) -> Result<FileRead, FileReadError> {
+    let canon = file.canonicalize().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => FileReadError::NotFound,
+        _ => FileReadError::Io(e.to_string()),
+    })?;
+    match rel.map(str::trim).filter(|r| !r.is_empty()) {
+        None => {
+            let display = canon.to_string_lossy().into_owned();
+            read_allowed(&canon, display, since_mtime_ms)
+        }
+        Some(rel) => {
+            let root = canon.parent().ok_or(FileReadError::InvalidPath)?;
+            let mut read = read_workspace_file(root, rel, since_mtime_ms)?;
+            read.path = root.join(&read.path).to_string_lossy().into_owned();
+            Ok(read)
+        }
+    }
+}
+
+/// Extension allow-list, size cap and read for an already containment-checked canonical path.
+fn read_allowed(
+    canon: &Path,
+    path: String,
+    since_mtime_ms: Option<u64>,
+) -> Result<FileRead, FileReadError> {
     let ext_ok = canon
         .extension()
         .and_then(|e| e.to_str())
@@ -86,7 +126,7 @@ pub fn read_workspace_file(
         return Err(FileReadError::UnsupportedType);
     }
 
-    let meta = std::fs::metadata(&canon).map_err(|e| FileReadError::Io(e.to_string()))?;
+    let meta = std::fs::metadata(canon).map_err(|e| FileReadError::Io(e.to_string()))?;
     if !meta.is_file() {
         return Err(FileReadError::NotAFile);
     }
@@ -99,17 +139,13 @@ pub fn read_workspace_file(
         .unwrap_or(0);
 
     let name = canon.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let path = canon
-        .strip_prefix(&root_canon)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| name.clone());
 
     if since_mtime_ms == Some(mtime_ms) {
         return Ok(FileRead { path, name, size, mtime_ms, unchanged: true, truncated: false, content: String::new() });
     }
 
     let mut buf = Vec::new();
-    std::fs::File::open(&canon)
+    std::fs::File::open(canon)
         .and_then(|f| f.take(MAX_BYTES).read_to_end(&mut buf))
         .map_err(|e| FileReadError::Io(e.to_string()))?;
     Ok(FileRead {
@@ -183,6 +219,44 @@ mod tests {
         assert_eq!(read_workspace_file(&root, "dir.md", None), Err(FileReadError::NotAFile));
         assert_eq!(read_workspace_file(&root, "", None), Err(FileReadError::InvalidPath));
         assert_eq!(read_workspace_file(&root, "a\0.md", None), Err(FileReadError::InvalidPath));
+    }
+
+    #[test]
+    fn markdown_surface_reads_its_file_and_siblings_only() {
+        let root = scratch();
+        let outside = scratch();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("README.md"), "# Readme\n").unwrap();
+        std::fs::write(root.join("docs/guide.md"), "guide").unwrap();
+        std::fs::write(root.join("notes.rs"), "fn main(){}").unwrap();
+        std::fs::write(outside.join("secret.md"), "nope").unwrap();
+        let tab = root.join("README.md");
+
+        // The tab's own file: absolute path in the result, no workspace involved.
+        let own = read_markdown_surface_file(&tab, None, None).unwrap();
+        assert_eq!(own.content, "# Readme\n");
+        assert_eq!(own.path, tab.canonicalize().unwrap().to_string_lossy());
+        assert!(read_markdown_surface_file(&tab, Some(""), None).is_ok());
+
+        // Links inside the document resolve against its directory (absolute result path).
+        let linked = read_markdown_surface_file(&tab, Some("docs/guide.md"), None).unwrap();
+        assert_eq!(linked.content, "guide");
+        assert_eq!(linked.path, root.join("docs/guide.md").to_string_lossy());
+
+        // Escapes, other file types and missing files are still rejected.
+        let dotdot = format!("../{}/secret.md", outside.file_name().unwrap().to_string_lossy());
+        assert_eq!(read_markdown_surface_file(&tab, Some(&dotdot), None), Err(FileReadError::OutsideWorkspace));
+        assert_eq!(read_markdown_surface_file(&tab, Some("notes.rs"), None), Err(FileReadError::UnsupportedType));
+        assert_eq!(read_markdown_surface_file(&tab, Some("missing.md"), None), Err(FileReadError::NotFound));
+
+        // A tab pointing at a non-markdown file is not readable either.
+        assert_eq!(
+            read_markdown_surface_file(&root.join("notes.rs"), None, None),
+            Err(FileReadError::UnsupportedType)
+        );
+        // mtime short-circuit works for the tab file.
+        let again = read_markdown_surface_file(&tab, None, Some(own.mtime_ms)).unwrap();
+        assert!(again.unchanged && again.content.is_empty());
     }
 
     #[test]

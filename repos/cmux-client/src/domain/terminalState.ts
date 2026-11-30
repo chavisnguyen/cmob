@@ -100,7 +100,7 @@ function hashSpansFnv1a(spans: readonly RenderGridSpan[] | undefined): number {
 
 /**
  * Full render-grid fingerprint matching gateway `terminal_replay_fingerprint`
- * (`server.rs:1167-1184`), extended with cursor style/blinking, private modes, and a fast
+ * (`services/terminal_stream.rs`), extended with cursor style/blinking, private modes, and a fast
  * FNV-1a span digest so cursor moves, scrollback growth, or static-revision grids are never dropped.
  */
 export function computeRenderGridFingerprint(
@@ -109,7 +109,6 @@ export function computeRenderGridFingerprint(
 ): string {
   const mode = payload?.mode ?? "";
   const epoch = grid.render_epoch ?? "";
-  const rev = grid.render_revision ?? 0;
   const rowRev = grid.row_space_revision ?? 0;
   const stateSeq = grid.state_seq ?? 0;
   const cols = grid.columns || 0;
@@ -134,8 +133,16 @@ export function computeRenderGridFingerprint(
 
   const rowHash = hashSpansFnv1a(grid.row_spans);
   const sbHash = hashSpansFnv1a(grid.scrollback_spans);
+  // Painted colours: the style table and theme. `render_revision` / `terminal_theme_revision` are
+  // deliberately NOT part of the key; cmux ticks them several times a second on an idle screen.
+  const paint = `${JSON.stringify(grid.styles ?? [])}${grid.terminal_background ?? ""}${grid.terminal_foreground ?? ""}`;
+  let paintHash = 0x811c9dc5;
+  for (let i = 0; i < paint.length; i += 1) {
+    paintHash ^= paint.charCodeAt(i);
+    paintHash = Math.imul(paintHash, 0x01000193);
+  }
 
-  return `${mode}|${epoch}|${rev}|${rowRev}|${stateSeq}|${cols}x${rows}|${screen}|${sbRows}:${histRows}|${cursorRow},${cursorCol},${cursorVis},${cursorStyle},${cursorBlink}|${ssCols}x${ssRows}|${activeModes}|${rowHash}:${sbHash}`;
+  return `${mode}|${epoch}|${rowRev}|${stateSeq}|${cols}x${rows}|${screen}|${sbRows}:${histRows}|${cursorRow},${cursorCol},${cursorVis},${cursorStyle},${cursorBlink}|${ssCols}x${ssRows}|${activeModes}|${rowHash}:${sbHash}:${paintHash >>> 0}`;
 }
 
 export function normalizeWheelDeltaPx(

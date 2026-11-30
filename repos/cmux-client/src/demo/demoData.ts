@@ -79,6 +79,14 @@ export const DEMO_WORKSPACES_MACBOOK: WorkspaceNode[] = [
         selected: false,
         focused: false,
       },
+      {
+        id: "surf-md",
+        ref: "surface-md",
+        title: "README.md",
+        surface_type: "markdown",
+        selected: false,
+        focused: false,
+      },
     ],
   },
   {

@@ -198,6 +198,16 @@ export function SurfaceDetailView({
               </ChatImageContext.Provider>
             </ChatFileLinkContext.Provider>
           </Suspense>
+        ) : surface.surface_type === "markdown" ? (
+          // A cmux markdown tab: the gateway finds its file in cmux's session snapshot.
+          <Suspense fallback={<div className="flex-1 bg-bg" />}>
+            <LazyMarkdownFileViewer
+              key={surfaceIdentity(surface)}
+              workspaceId={workspace.id}
+              surfaceId={surface.id}
+              inline
+            />
+          </Suspense>
         ) : surface.surface_type && surface.surface_type !== "terminal" ? (
           <div className="h-full flex flex-col items-center justify-center gap-1 px-8 text-center">
             <p className="text-[13.5px] font-medium text-fg-soft">

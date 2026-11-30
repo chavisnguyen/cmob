@@ -8,6 +8,7 @@ pub mod push;
 pub mod session_state;
 pub mod terminal_stream;
 pub mod file_read;
+pub mod markdown_surface;
 pub mod spend;
 pub mod transcript_image;
 pub mod usage;

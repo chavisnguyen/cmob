@@ -56,6 +56,7 @@ pub const METHOD_CLIENT_VIEWING: &str = "mobile.client.viewing";
 pub const METHOD_USAGE_GET: &str = "mobile.usage.get";
 pub const METHOD_USAGE_SPEND: &str = "mobile.usage.spend";
 pub const METHOD_FILE_READ: &str = "mobile.file.read";
+pub const METHOD_MARKDOWN_READ: &str = "mobile.markdown.read";
 pub const EVENT_WORKSPACE_BOOTSTRAP: &str = "mobile.workspace.bootstrap";
 
 /// Identifier for JSON-RPC requests and responses, accommodating both strings and numbers.
