@@ -282,6 +282,10 @@ export function useChatScrollController({
   // iOS Safari virtual keyboard tracking: strictly height-delta based, NEVER hijacking user scroll!
   useEffect(() => {
     if (typeof window === "undefined" || !window.visualViewport) return;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    let lastWidth = window.innerWidth;
+    let maxObservedHeight = Math.max(window.innerHeight, window.visualViewport.height);
+
     const onViewportChange = () => {
       const vv = window.visualViewport;
       if (!vv) return;
@@ -289,19 +293,49 @@ export function useChatScrollController({
         setIsKeyboardVisible(false);
         return;
       }
-      const keyboardOpen = window.innerHeight - vv.height > 100;
+      if (window.innerWidth !== lastWidth) {
+        lastWidth = window.innerWidth;
+        maxObservedHeight = Math.max(window.innerHeight, vv.height);
+      } else {
+        maxObservedHeight = Math.max(maxObservedHeight, window.innerHeight, vv.height);
+      }
+      const keyboardOpen =
+        window.innerHeight - vv.height > 100 || maxObservedHeight - vv.height > 100;
       setIsKeyboardVisible((prev) => (prev === keyboardOpen ? prev : keyboardOpen));
       if (keyboardOpen) {
         if (window.scrollY !== 0) window.scrollTo(0, 0);
         if (isFollowingRef.current) scrollToTail("instant");
       }
     };
-    window.visualViewport.addEventListener("resize", onViewportChange);
-    window.visualViewport.addEventListener("scroll", onViewportChange);
+
+    const scheduleCheck = () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      onViewportChange();
+      for (const delayMs of [60, 180, 350]) {
+        const id = setTimeout(() => {
+          timers.delete(id);
+          onViewportChange();
+        }, delayMs);
+        timers.add(id);
+      }
+    };
+
+    const vv = window.visualViewport;
+    vv.addEventListener("resize", onViewportChange);
+    vv.addEventListener("scroll", onViewportChange);
+    window.addEventListener("resize", onViewportChange);
+    document.addEventListener("focusin", scheduleCheck);
+    document.addEventListener("focusout", scheduleCheck);
     onViewportChange();
     return () => {
-      window.visualViewport?.removeEventListener("resize", onViewportChange);
-      window.visualViewport?.removeEventListener("scroll", onViewportChange);
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      vv.removeEventListener("resize", onViewportChange);
+      vv.removeEventListener("scroll", onViewportChange);
+      window.removeEventListener("resize", onViewportChange);
+      document.removeEventListener("focusin", scheduleCheck);
+      document.removeEventListener("focusout", scheduleCheck);
     };
   }, [scrollToTail]);
 
