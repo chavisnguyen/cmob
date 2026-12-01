@@ -90,6 +90,113 @@ pub fn cached_codex_mark(path: &str) -> Option<Mark> {
     cached_last_mark(path, "codex", codex_last_mark)
 }
 
+static ACTIVITY_CACHE: LazyLock<Mutex<HashMap<(String, &'static str), (u128, u64, Option<f64>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn codex_activity_time(v: &serde_json::Value) -> Option<f64> {
+    match v.get("type").and_then(|t| t.as_str())? {
+        "event_msg" => {
+            let pt = v.pointer("/payload/type").and_then(|t| t.as_str())?;
+            if matches!(
+                pt,
+                "task_started" | "item_completed" | "agent_reasoning" | "agent_message"
+            ) {
+                record_time(v)
+            } else {
+                None
+            }
+        }
+        "response_item" => {
+            let pt = v.pointer("/payload/type").and_then(|t| t.as_str())?;
+            if matches!(
+                pt,
+                "reasoning"
+                    | "function_call"
+                    | "function_call_output"
+                    | "custom_tool_call"
+                    | "custom_tool_call_output"
+            ) {
+                record_time(v)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn claude_activity_time(v: &serde_json::Value) -> Option<f64> {
+    if v.get("isSidechain").and_then(|s| s.as_bool()) == Some(true) {
+        return None;
+    }
+    match v.get("type").and_then(|t| t.as_str())? {
+        "user" => {
+            if v.get("isMeta").and_then(|m| m.as_bool()) == Some(true) {
+                return None;
+            }
+            let has_tool_result = v
+                .pointer("/message/content")
+                .and_then(|c| c.as_array())
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"))
+                });
+            has_tool_result.then(|| record_time(v)).flatten()
+        }
+        "assistant" => {
+            let msg = v.get("message")?;
+            if crate::providers::claude::is_claude_synthetic_no_response_assistant(msg) {
+                return None;
+            }
+            record_time(v)
+        }
+        _ => None,
+    }
+}
+
+pub fn latest_activity_at(tail: &str, kind: &str) -> Option<f64> {
+    let decode: fn(&serde_json::Value) -> Option<f64> = match kind {
+        "codex" => codex_activity_time,
+        "claude" => claude_activity_time,
+        _ => return None,
+    };
+    tail.lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find_map(|v| decode(&v))
+}
+
+/// Cached latest transcript progress timestamp keyed by `(path, kind, mtime, len)`.
+pub fn cached_latest_activity_at(path: &str, kind: &'static str) -> Option<f64> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let len = meta.len();
+    let key = (path.to_string(), kind);
+    if let Ok(cache) = ACTIVITY_CACHE.lock()
+        && let Some((cached_mtime, cached_len, cached_ts)) = cache.get(&key)
+        && *cached_mtime == mtime_ns
+        && *cached_len == len
+    {
+        return *cached_ts;
+    }
+    let tail = read_tail(path)?;
+    let ts = latest_activity_at(&tail, kind);
+    if let Ok(mut cache) = ACTIVITY_CACHE.lock() {
+        if cache.len() >= MAX_MARK_CACHE {
+            cache.clear();
+        }
+        cache.insert(key, (mtime_ns, len, ts));
+    }
+    ts
+}
+
 /// `2026-11-12T10:47:18.363Z` (or `[+-]HH:MM` offset) -> unix seconds.
 pub fn parse_rfc3339_secs(s: &str) -> Option<f64> {
     crate::domain::noise_filter::parse_rfc3339_secs(s)
@@ -275,6 +382,12 @@ mod tests {
         assert_eq!(codex_last_mark(&tail(&[started, done, noise])).unwrap().state, TurnMark::Completed);
         assert_eq!(codex_last_mark(&tail(&[started, aborted])).unwrap().state, TurnMark::Interrupted);
         assert!(codex_last_mark(noise).is_none());
+
+        let step = r#"{"timestamp":"2026-11-14T18:56:14.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution"}}}"#;
+        assert_eq!(
+            latest_activity_at(&tail(&[started, step]), "codex"),
+            parse_rfc3339_secs("2026-11-14T18:56:14.000Z")
+        );
     }
 
     #[test]

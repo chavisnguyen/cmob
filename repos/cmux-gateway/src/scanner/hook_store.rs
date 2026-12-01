@@ -534,7 +534,7 @@ impl HookSessionRecord {
         let override_state = if matches!(base, AgentLifecycleState::Working | AgentLifecycleState::Waiting)
             && age.is_none_or(|a| a <= STALE_AFTER_SECS || base == AgentLifecycleState::Waiting)
         {
-            self.transcript_override()
+            self.transcript_override(base)
         } else {
             None
         };
@@ -546,10 +546,15 @@ impl HookSessionRecord {
         )
     }
 
-    /// What the transcript says about a turn the hook still reports as Working (see `turn_marks`):
-    /// finished => Done, interrupted (Esc) => Idle, still going / no evidence => None (trust the hook).
-    fn transcript_override(&self) -> Option<AgentLifecycleState> {
-        use crate::scanner::turn_marks::{cached_claude_mark, cached_codex_mark, TurnMark};
+    /// What the transcript says about a turn the hook still reports as Working or Waiting:
+    /// - finished => Done, interrupted (Esc) => Idle
+    /// - if hook says Waiting (`PermissionRequest` / `needsInput`), yet the transcript kept
+    ///   recording new reasoning/tool activity >1.5s after `updated_at` => Working
+    /// - otherwise => None (trust the hook).
+    fn transcript_override(&self, base: AgentLifecycleState) -> Option<AgentLifecycleState> {
+        use crate::scanner::turn_marks::{
+            cached_claude_mark, cached_codex_mark, cached_latest_activity_at, TurnMark,
+        };
         let kind = crate::cmux::agents::spec_for(self.resolved_agent_kind()).map(|s| s.kind)?;
         if kind == "antigravity" {
             return self.antigravity_transcript_state();
@@ -559,26 +564,34 @@ impl HookSessionRecord {
             "claude" => cached_claude_mark(path),
             "codex" => cached_codex_mark(path),
             _ => None,
-        }?;
-        // The mark must be newer than the hook event it would override. A new prompt fires its hook before the
-        // agent writes anything, so a previous turn's "completed" mark is older than that hook and is ignored.
-        // Records carry their own timestamp; fall back to the file's mtime when one is missing.
-        let newer = match mark.at {
-            Some(at) => at >= updated - 1.0,
-            None => fs::metadata(path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .is_some_and(|d| d.as_secs_f64() >= updated),
         };
-        if !newer {
-            return None;
+        if let Some(mark) = mark {
+            // The mark must be newer than the hook event it would override. A new prompt fires its hook before the
+            // agent writes anything, so a previous turn's "completed" mark is older than that hook and is ignored.
+            // Records carry their own timestamp; fall back to the file's mtime when one is missing.
+            let newer = match mark.at {
+                Some(at) => at >= updated - 1.0,
+                None => fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .is_some_and(|d| d.as_secs_f64() >= updated),
+            };
+            if newer {
+                match mark.state {
+                    TurnMark::Completed => return Some(AgentLifecycleState::Done),
+                    TurnMark::Interrupted => return Some(AgentLifecycleState::Idle),
+                    TurnMark::Working => {}
+                }
+            }
         }
-        match mark.state {
-            TurnMark::Completed => Some(AgentLifecycleState::Done),
-            TurnMark::Interrupted => Some(AgentLifecycleState::Idle),
-            TurnMark::Working => None,
+        if base == AgentLifecycleState::Waiting
+            && matches!(kind, "codex" | "claude")
+            && cached_latest_activity_at(path, kind).is_some_and(|ts| ts >= updated + 1.5)
+        {
+            return Some(AgentLifecycleState::Working);
         }
+        None
     }
 
     /// Antigravity transcript-derived lifecycle override:
@@ -1251,6 +1264,48 @@ mod tests {
         rec.runtime_status = Some("needsInput".into());
         assert_eq!(rec.resolved_lifecycle(), AgentLifecycleState::Waiting);
         assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Done);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn waiting_permission_request_is_overridden_to_working_when_codex_rollout_advances() {
+        let dir = std::env::temp_dir().join(format!("cmux-codex-active-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let t = dir.join("rollout.jsonl");
+        let now = unix_now();
+        let fmt_ts = |secs: i64| {
+            let days = secs.div_euclid(86400);
+            let rem = secs.rem_euclid(86400);
+            let z = days + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z - era * 146_097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+            let y = yoe + era * 400;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = mp + if mp < 10 { 3 } else { -9 };
+            let y = y + if m <= 2 { 1 } else { 0 };
+            format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+        };
+        let started_ts = fmt_ts(now.floor() as i64 - 5);
+        let step_ts = fmt_ts(now.floor() as i64 + 4);
+        fs::write(
+            &t,
+            format!(
+                "{{\"timestamp\":\"{started_ts}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\"}}}}\n\
+                 {{\"timestamp\":\"{step_ts}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"item_completed\",\"item\":{{\"type\":\"Reasoning\"}}}}}}\n"
+            ),
+        )
+        .unwrap();
+
+        let mut rec = working_record(now, Some(t.to_string_lossy().into_owned()));
+        rec.agent_kind = Some("codex".into());
+        rec.hook_event_name = Some("PermissionRequest".into());
+        rec.agent_lifecycle = Some("needsInput".into());
+        rec.runtime_status = Some("needsInput".into());
+        assert_eq!(rec.resolved_lifecycle(), AgentLifecycleState::Waiting);
+        assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Working);
         let _ = fs::remove_dir_all(dir);
     }
 

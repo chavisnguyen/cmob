@@ -1,6 +1,6 @@
 //! Core chat session & turn control JSON-RPC handlers (`send`, `approve`, `interrupt`, `sessions`, `readSession`).
 
-use crate::domain::dialog::extract_approval_screen_context;
+use crate::domain::dialog::{extract_approval_screen_context, screen_shows_active_working};
 use crate::protocol::event::AgentLifecycleState;
 use crate::protocol::{
     JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_CHAT_APPROVE, METHOD_CHAT_INTERRUPT,
@@ -162,20 +162,25 @@ async fn handle_read_session(req: &JsonRpcRequest, state: &AppState) -> JsonRpcR
         }
     } else {
         match SessionStateService::resolve_session(state, &surface_id, session_id).await {
-            Some(res) => {
+            Some(mut res) => {
                 let res_surface_id = res.surface_id.clone();
-                let res_lifecycle = res.lifecycle;
-                let screen_ctx = if res_lifecycle == AgentLifecycleState::Waiting {
-                    state
+                let screen_ctx = if res.lifecycle == AgentLifecycleState::Waiting {
+                    let captured = state
                         .cmux_bridge
                         .capture_pane(Some(&res_surface_id), 35, false)
                         .await
-                        .ok()
-                        .as_deref()
-                        .and_then(extract_approval_screen_context)
+                        .ok();
+                    if captured.as_deref().is_some_and(screen_shows_active_working) {
+                        res.lifecycle = AgentLifecycleState::Working;
+                        res.last_body = None;
+                        None
+                    } else {
+                        captured.as_deref().and_then(extract_approval_screen_context)
+                    }
                 } else {
                     None
                 };
+                let res_lifecycle = res.lifecycle;
                 match tokio::task::spawn_blocking(move || {
                     SessionStateService::session_json_with_turns(
                         &res,

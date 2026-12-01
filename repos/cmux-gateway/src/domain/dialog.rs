@@ -485,6 +485,22 @@ fn screen_has_unnumbered_approval_cue(screen: &str) -> bool {
     .any(|kw| tail_lower.contains(kw))
 }
 
+/// True when the bottom of the terminal screen clearly shows an active working bar
+/// (`esc to interrupt` / `ctrl+c to interrupt`) and NO numbered approval/question menu.
+pub fn screen_shows_active_working(screen: &str) -> bool {
+    if detect_numbered_question_menu(screen).is_some()
+        || extract_approval_screen_context(screen).is_some()
+    {
+        return false;
+    }
+    let lines = strip_screen_box_lines(screen);
+    let from = lines.len().saturating_sub(12);
+    lines[from..].iter().any(|l| {
+        let lower = l.to_ascii_lowercase();
+        lower.contains("esc to interrupt") || lower.contains("ctrl+c to interrupt")
+    })
+}
+
 /// Plans safe approval keystrokes from the live screen:
 /// - Rejects startup dialogs (`Err(StartupDialog)`)
 /// - Rejects idle prompts with no approval/menu context (`Err(NoApprovalContext)`)
@@ -632,5 +648,24 @@ Question 1/1: Pick target
         assert_eq!(plan_interrupt_keys(Some("agy")), (&["escape"][..], 0));
         assert_eq!(plan_interrupt_keys(Some("opencode")), (&["escape", "escape"][..], 60));
         assert_eq!(plan_interrupt_keys(Some("opencode2")), (&["escape", "escape"][..], 60));
+    }
+
+    #[test]
+    fn screen_shows_active_working_ignores_real_approval_menus() {
+        let codex_working = "\
+• Ran node - <<'NODE'\n\
+• Working (1m 58s • esc to interrupt) · 2 background terminals running\n\
+  └ Tip: Use /status to see the current model, approvals, and token usage.\n\
+› Ask Codex to do anything\n";
+        assert!(screen_shows_active_working(codex_working));
+
+        let real_approval = "\
+╭────────────────────────────────────────────────────────╮\n\
+│ Would you like to run the following command?           │\n\
+│   $ rm -rf dist                                        │\n\
+│ › 1. Yes, allow once                                   │\n\
+│   2. Deny (esc)                                        │\n\
+╰────────────────────────────────────────────────────────╯\n";
+        assert!(!screen_shows_active_working(real_approval));
     }
 }

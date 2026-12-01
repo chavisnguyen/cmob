@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::domain::canonical_turn::turn_digest;
-use crate::domain::dialog::extract_approval_screen_context;
+use crate::domain::dialog::{extract_approval_screen_context, screen_shows_active_working};
 use crate::io::file_watch::TranscriptFileWatcher;
 use crate::protocol::event::{AgentEvent, AgentLifecycleState, AgentTurn, SubagentState};
 use crate::protocol::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_CHAT_UNSUBSCRIBE};
@@ -242,7 +242,7 @@ pub async fn chat_watcher_stream(
     let mut last_fp: Option<String> = None;
     let mut cached_tree: Option<(ResolvedSession, Instant)> = None;
     let mut dialog: (serde_json::Value, Option<Instant>) = (serde_json::Value::Null, None);
-    let mut approval_screen: (Option<String>, Option<Instant>) = (None, None);
+    let mut approval_screen: (Option<String>, bool, Option<Instant>) = (None, false, None);
     let mut is_first_tick = true;
     let mut prev_digests: Vec<(String, u64)> = Vec::new();
     let mut prev_earlier_digests: Vec<(String, u64)> = Vec::new();
@@ -319,22 +319,27 @@ pub async fn chat_watcher_stream(
 
         let waiting = resolved.as_ref().is_some_and(|r| r.lifecycle == AgentLifecycleState::Waiting);
         if !waiting {
-            approval_screen = (None, None);
-        } else if !defer_screen_probes && approval_screen.1.is_none_or(|at| at.elapsed() >= DIALOG_POLL) {
-            let extracted = state
+            approval_screen = (None, false, None);
+        } else if !defer_screen_probes && approval_screen.2.is_none_or(|at| at.elapsed() >= DIALOG_POLL) {
+            let captured = state
                 .cmux_bridge
                 .capture_pane(Some(&target_surface_id), 35, false)
                 .await
-                .ok()
-                .as_deref()
-                .and_then(extract_approval_screen_context);
-            approval_screen = (extracted, Some(Instant::now()));
+                .ok();
+            let active_working = captured.as_deref().is_some_and(screen_shows_active_working);
+            let extracted = if active_working {
+                None
+            } else {
+                captured.as_deref().and_then(extract_approval_screen_context)
+            };
+            approval_screen = (extracted, active_working, Some(Instant::now()));
         }
 
         let dialog_fp = dialog.0.get("fingerprint").and_then(|f| f.as_str()).unwrap_or("");
         let screen_fp = approval_screen.0.as_deref().unwrap_or("");
+        let screen_active = approval_screen.1;
         let fp = format!(
-            "{}|{dialog_fp}|{screen_fp}",
+            "{}|{dialog_fp}|{screen_fp}|{screen_active}",
             fingerprint(&resolved, &working_subagents, &working_bg_tasks).await
         );
         // Re-check every 2s whenever any child item is still `Working` (even if parent turn paused/died),
@@ -350,7 +355,11 @@ pub async fn chat_watcher_stream(
         }
 
         let payload = match resolved {
-            Some(res) => {
+            Some(mut res) => {
+                if res.lifecycle == AgentLifecycleState::Waiting && approval_screen.1 {
+                    res.lifecycle = AgentLifecycleState::Working;
+                    res.last_body = None;
+                }
                 let screen_ctx = approval_screen.0.clone();
                 let built = tokio::task::spawn_blocking(move || {
                     SessionStateService::session_json_with_turns(&res, max_turns, None, screen_ctx.as_deref())
