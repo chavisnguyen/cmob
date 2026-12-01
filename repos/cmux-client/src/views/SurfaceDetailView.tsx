@@ -66,7 +66,10 @@ export function SurfaceDetailView({
   const [showNewModal, setShowNewModal] = useState(false);
   const [surfaceToRename, setSurfaceToRename] = useState<SurfaceNode | null>(null);
   const [surfaceToClose, setSurfaceToClose] = useState<SurfaceNode | null>(null);
-  const [openFilePath, setOpenFilePath] = useState<string | null>(null);
+  const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
+  const handleOpenChatFile = useCallback((path: string, line?: number) => {
+    setOpenFile({ path, line });
+  }, []);
   const agentSessionId = surface.agent?.session_id;
   const surfaceKeyForImages = chat.surfaceKey;
   const fetchChatImage = useCallback(
@@ -161,7 +164,7 @@ export function SurfaceDetailView({
       <div className="flex-1 min-h-0 overflow-hidden min-w-0 max-w-full flex flex-col">
         {chat.activeMode === "chat" ? (
           <Suspense fallback={<div className="flex-1 bg-bg" />}>
-            <ChatFileLinkContext.Provider value={setOpenFilePath}>
+            <ChatFileLinkContext.Provider value={handleOpenChatFile}>
               <ChatImageContext.Provider value={fetchChatImage}>
                 <LazyOrcaChatView
                   key={chat.surfaceKey}
@@ -229,12 +232,13 @@ export function SurfaceDetailView({
         )}
       </div>
 
-      {openFilePath && (
+      {openFile && (
         <Suspense fallback={null}>
           <LazyMarkdownFileViewer
             workspaceId={workspace.id}
-            initialPath={openFilePath}
-            onClose={() => setOpenFilePath(null)}
+            initialPath={openFile.path}
+            initialLine={openFile.line}
+            onClose={() => setOpenFile(null)}
           />
         </Suspense>
       )}

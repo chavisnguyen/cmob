@@ -12,7 +12,7 @@ import remarkGfm from "remark-gfm";
 import { Check, Copy, FileCode2 } from "lucide-react";
 import { useOpenChatFile } from "./ChatFileLinkContext";
 import { chatUrlTransform, normalizeChatMarkdownMath } from "./chatMarkdownMath";
-import { parseMarkdownPath } from "./mdPath";
+import { parseChatFileTarget } from "./mdPath";
 
 interface NativeChatProseProps {
   content: string;
@@ -102,14 +102,15 @@ const INLINE_CODE_CLASS =
 const FILE_CHIP_CLASS =
   "inline-flex items-center gap-1 px-1.5 py-[1px] rounded-[4px] bg-surface border border-line-strong/80 text-accent-soft font-mono text-[0.86em] align-baseline break-all";
 
-/** Tappable chip for a markdown path mentioned in chat; opens the read-only viewer. */
-function FileChip({ path, children }: { path: string; children: ReactNode }) {
+/** Tappable chip for a file path mentioned in chat; opens the read-only viewer. */
+function FileChip({ path, line, children }: { path: string; line?: number; children: ReactNode }) {
   const open = useOpenChatFile();
+  const title = line ? `${path}:${line}` : path;
   return (
     <button
       type="button"
-      title={path}
-      onClick={() => open?.(path)}
+      title={title}
+      onClick={() => open?.(path, line)}
       className={`${FILE_CHIP_CLASS} cursor-pointer hover:border-accent/60 hover:text-fg active:opacity-80 text-left`}
     >
       <FileCode2 className="w-3 h-3 shrink-0 inline text-accent" />
@@ -120,15 +121,27 @@ function FileChip({ path, children }: { path: string; children: ReactNode }) {
 
 function InlineCode({ children, className }: { children?: ReactNode; className?: string }) {
   const open = useOpenChatFile();
-  const mdPath = open && !className ? parseMarkdownPath(textOf(children)) : null;
-  if (mdPath) return <FileChip path={mdPath}>{children}</FileChip>;
+  const target = open && !className ? parseChatFileTarget(textOf(children)) : null;
+  if (target) {
+    return (
+      <FileChip path={target.path} line={target.line}>
+        {children}
+      </FileChip>
+    );
+  }
   return <code className={`${INLINE_CODE_CLASS} ${className ?? ""}`}>{children}</code>;
 }
 
 function ChatLink({ href, children }: { href?: string; children?: ReactNode }) {
   const open = useOpenChatFile();
-  const mdPath = open && href ? parseMarkdownPath(href) : null;
-  if (mdPath) return <FileChip path={mdPath}>{children}</FileChip>;
+  const target = open && href ? parseChatFileTarget(href) : null;
+  if (target) {
+    return (
+      <FileChip path={target.path} line={target.line}>
+        {children}
+      </FileChip>
+    );
+  }
   if (href && href.startsWith("file://")) {
     const cleanPath = decodeURIComponent(href.replace(/^file:\/\//, ""));
     return (

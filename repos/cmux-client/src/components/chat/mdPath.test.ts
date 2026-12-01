@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseMarkdownPath, resolveSiblingPath } from "./mdPath";
+import { parseChatFileTarget, parseMarkdownPath, resolveSiblingPath } from "./mdPath";
 
 describe("parseMarkdownPath", () => {
   it("accepts relative, absolute and file:// markdown paths", () => {
@@ -37,5 +37,22 @@ describe("resolveSiblingPath", () => {
     expect(resolveSiblingPath("docs/a.md", "/abs/x.md")).toBe("/abs/x.md");
     expect(resolveSiblingPath("/w/docs/a.md", "../b.md")).toBe("/w/b.md");
     expect(resolveSiblingPath("a.md", "../out.md")).toBe("../out.md");
+  });
+});
+
+describe("parseChatFileTarget", () => {
+  it("parses workspace code files, plan paths, and line numbers while avoiding false positives", () => {
+    expect(parseChatFileTarget("src/App.tsx:42:7")).toEqual({ path: "src/App.tsx", line: 42 });
+    expect(parseChatFileTarget("file:///w/src/main.rs#L18-L25")).toEqual({
+      path: "/w/src/main.rs",
+      line: 18,
+    });
+    expect(parseChatFileTarget("~/.claude/plans/sprint.md")).toEqual({
+      path: "~/.claude/plans/sprint.md",
+    });
+    expect(parseChatFileTarget("Cargo.toml")).toEqual({ path: "Cargo.toml" });
+    expect(parseChatFileTarget("main.rs")).toBeNull();
+    expect(parseChatFileTarget("console.log")).toBeNull();
+    expect(parseChatFileTarget("v0.3.8")).toBeNull();
   });
 });

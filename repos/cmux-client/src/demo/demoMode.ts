@@ -25,6 +25,22 @@ export function resetDemoState(): void {
   claudeApproved = false;
 }
 
+let demoGitFiles: Array<{ path: string; index: string; worktree: string }> = [
+  { path: "src/App.tsx", index: "M", worktree: " " },
+  { path: "src/components/desktop/DesktopSidebar.tsx", index: "?", worktree: "?" },
+];
+
+function demoGitStatusPayload() {
+  return {
+    status: {
+      branch: "master",
+      ahead: 1,
+      behind: 0,
+      files: demoGitFiles.map((f) => ({ ...f })),
+    },
+  };
+}
+
 export async function handleDemoRpc<T = unknown>(
   method: string,
   params?: Record<string, unknown>,
@@ -225,17 +241,38 @@ export async function handleDemoRpc<T = unknown>(
       } as T;
 
     case RPC_METHODS.GIT_STATUS:
-      return {
-        status: {
-          branch: "master",
-          ahead: 1,
-          behind: 0,
-          files: [
-            { path: "src/App.tsx", index: "M", worktree: " " },
-            { path: "src/components/desktop/DesktopSidebar.tsx", index: "?", worktree: "?" },
-          ],
-        },
-      } as T;
+      return demoGitStatusPayload() as T;
+
+    case RPC_METHODS.GIT_STAGE: {
+      const path = typeof params?.path === "string" ? params.path : "";
+      demoGitFiles = demoGitFiles.map((f) => {
+        if (f.path !== path) return f;
+        if (f.index === "?" && f.worktree === "?")
+          return { path: f.path, index: "A", worktree: " " };
+        return { path: f.path, index: f.index === " " ? f.worktree : f.index, worktree: " " };
+      });
+      return demoGitStatusPayload() as T;
+    }
+
+    case RPC_METHODS.GIT_UNSTAGE: {
+      const path = typeof params?.path === "string" ? params.path : "";
+      demoGitFiles = demoGitFiles.map((f) => {
+        if (f.path !== path) return f;
+        if (f.index === "A") return { path: f.path, index: "?", worktree: "?" };
+        return { path: f.path, index: " ", worktree: f.index === " " ? f.worktree : f.index };
+      });
+      return demoGitStatusPayload() as T;
+    }
+
+    case RPC_METHODS.GIT_DISCARD: {
+      const path = typeof params?.path === "string" ? params.path : "";
+      demoGitFiles = demoGitFiles.flatMap((f) => {
+        if (f.path !== path) return [f];
+        if (f.index !== " " && f.index !== "?") return [{ ...f, worktree: " " }];
+        return [];
+      });
+      return demoGitStatusPayload() as T;
+    }
 
     case RPC_METHODS.GIT_DIFF: {
       const path = typeof params?.path === "string" ? params.path : "src/App.tsx";
@@ -258,14 +295,18 @@ export async function handleDemoRpc<T = unknown>(
     case RPC_METHODS.FILE_READ: {
       const raw = params?.path;
       const name = typeof raw === "string" ? raw : "PLAN.md";
+      const isMd = /\.(?:md|mdx|markdown)$/i.test(name);
+      const content = isMd
+        ? `# ${name}\n\nDemo document.\n\n- [x] Parse paths in chat\n- [ ] Open viewer\n\nSee [other.md](other.md) or \`src/App.tsx:1\`.`
+        : `export function demoPreview() {\n  // File: ${name}\n  return "ok";\n}\n`;
       return {
         path: name,
         name: name.split("/").pop() ?? name,
-        size: 120,
+        size: content.length,
         mtime_ms: 1,
         unchanged: false,
         truncated: false,
-        content: `# ${name}\n\nDemo document.\n\n- [x] Parse paths in chat\n- [ ] Open viewer\n\nSee [other.md](other.md).`,
+        content,
       } as T;
     }
 

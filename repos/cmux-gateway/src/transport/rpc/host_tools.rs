@@ -1,11 +1,63 @@
 //! Host status, usage probe, image upload, and workspace git JSON-RPC handlers.
 
 use crate::protocol::{
-    JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_GIT_DIFF, METHOD_GIT_STATUS,
-    METHOD_FILE_READ, METHOD_HOST_STATUS, METHOD_MARKDOWN_READ, METHOD_UPLOAD_IMAGE, METHOD_USAGE_GET, METHOD_USAGE_SPEND,
+    JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_FILE_READ, METHOD_GIT_DIFF,
+    METHOD_GIT_DISCARD, METHOD_GIT_STAGE, METHOD_GIT_STATUS, METHOD_GIT_UNSTAGE,
+    METHOD_HOST_STATUS, METHOD_MARKDOWN_READ, METHOD_UPLOAD_IMAGE, METHOD_USAGE_GET,
+    METHOD_USAGE_SPEND,
 };
 use crate::server::AppState;
 use crate::transport::rpc::workspace::workspace_dir;
+
+#[derive(Clone, Copy)]
+enum GitWriteOp {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+async fn handle_git_write(req: &JsonRpcRequest, state: &AppState, op: GitWriteOp) -> JsonRpcResponse {
+    let Some(path) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|p| !p.is_empty())
+    else {
+        return JsonRpcResponse::error(
+            Some(req.id.clone()),
+            JsonRpcError::invalid_params("Missing path parameter"),
+        );
+    };
+    let dir = match workspace_dir(state, &req.params).await {
+        Ok(d) => d,
+        Err(e) => return JsonRpcResponse::error(Some(req.id.clone()), e),
+    };
+    let st = match crate::git_view::status(&dir).await {
+        Ok(st) => st,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                Some(req.id.clone()),
+                JsonRpcError::invalid_params(e),
+            )
+        }
+    };
+    let action_res = match op {
+        GitWriteOp::Stage => crate::git_view::stage(&dir, &st, path).await,
+        GitWriteOp::Unstage => crate::git_view::unstage(&dir, &st, path).await,
+        GitWriteOp::Discard => crate::git_view::discard(&dir, &st, path).await,
+    };
+    if let Err(e) = action_res {
+        return JsonRpcResponse::error(Some(req.id.clone()), JsonRpcError::invalid_params(e));
+    }
+    match crate::git_view::status(&dir).await {
+        Ok(next_status) => JsonRpcResponse::result(
+            req.id.clone(),
+            serde_json::json!({ "directory": dir.to_string_lossy(), "status": next_status }),
+        )
+        .unwrap(),
+        Err(e) => JsonRpcResponse::error(Some(req.id.clone()), JsonRpcError::invalid_params(e)),
+    }
+}
 
 pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<JsonRpcResponse> {
     let resp = match req.method.as_str() {
@@ -221,6 +273,9 @@ pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<Json
                 }
             }
         }
+        METHOD_GIT_STAGE => handle_git_write(req, state, GitWriteOp::Stage).await,
+        METHOD_GIT_UNSTAGE => handle_git_write(req, state, GitWriteOp::Unstage).await,
+        METHOD_GIT_DISCARD => handle_git_write(req, state, GitWriteOp::Discard).await,
         _ => return None,
     };
     Some(resp)

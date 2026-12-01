@@ -1,5 +1,4 @@
-//! Read-only Git view for a workspace directory (status + diff), the web counterpart of Orca's
-//! source-control / diff-review screens (`ref/orca/mobile/app/h/[hostId]/source-control`, `review`).
+//! Git view and explicit per-file index/worktree actions for a workspace directory.
 //!
 //! Safety:
 //! - The directory is never client-supplied: the server resolves it from the cmux workspace tree.
@@ -10,7 +9,8 @@
 //! - Output is capped and every call has a timeout; on timeout/truncation the whole process group is
 //!   killed (so a helper spawned by git does not outlive it) and stderr is drained so a chatty helper
 //!   cannot stall git.
-//! - Nothing here writes to the repository.
+//! - Write operations (`stage`, `unstage`, `discard`) only act on a single validated path from
+//!   `status.files` and never touch history/remotes/commits.
 //!
 //! Known residual risk: git still runs `filter.<name>.clean` drivers configured in the repo's own
 //! `.git/config`/`.gitattributes` when it re-checks a racy file (reproduced by review). That needs write
@@ -216,30 +216,56 @@ pub async fn status(dir: &Path) -> Result<GitStatus, String> {
     Ok(parse_status(&String::from_utf8_lossy(&out)))
 }
 
-/// Unified diff of one file from `status`. `staged` selects index-vs-HEAD instead of worktree-vs-index.
-/// Untracked files are shown as a full addition. Returns `(diff, truncated)`.
-pub async fn diff(dir: &Path, status: &GitStatus, path: &str, staged: bool) -> Result<(String, bool), String> {
-    let file = status
+fn find_changed_file<'a>(status: &'a GitStatus, path: &str) -> Result<&'a GitFile, String> {
+    status
         .files
         .iter()
         .find(|f| f.path == path)
-        .ok_or_else(|| "path is not a changed file".to_string())?;
+        .ok_or_else(|| "path is not a changed file".to_string())
+}
+
+fn ensure_plain_untracked(root: &Path, path: &str) -> Result<(), String> {
+    // `diff --no-index` / `clean` prints or removes whatever is at `path`. Refuse hard-linked
+    // untracked files (and directories when checking regular files).
+    let meta = std::fs::symlink_metadata(root.join(path)).map_err(|_| "cannot read file".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.is_file() && meta.nlink() > 1 {
+            return Err("refusing to touch a hard-linked file".to_string());
+        }
+    }
+    if meta.is_dir() {
+        return Err("path is a directory".to_string());
+    }
+    Ok(())
+}
+
+async fn run_git_checked(root: &Path, args: &[&str], err_label: &str) -> Result<(), String> {
+    let mut cmd = base_command(root);
+    cmd.args(args);
+    let (_, _, code) = run_capped(cmd, 65_536).await?;
+    if code == Some(0) {
+        Ok(())
+    } else {
+        Err(format!("{err_label} failed"))
+    }
+}
+
+async fn has_head(root: &Path) -> Result<bool, String> {
+    let mut cmd = base_command(root);
+    cmd.args(["rev-parse", "--verify", "-q", "HEAD"]);
+    let (_, _, code) = run_capped(cmd, 4096).await?;
+    Ok(code == Some(0))
+}
+
+/// Unified diff of one file from `status`. `staged` selects index-vs-HEAD instead of worktree-vs-index.
+/// Untracked files are shown as a full addition. Returns `(diff, truncated)`.
+pub async fn diff(dir: &Path, status: &GitStatus, path: &str, staged: bool) -> Result<(String, bool), String> {
+    let file = find_changed_file(status, path)?;
     let root = repo_root(dir).await?;
     if file.untracked() {
-        // `diff --no-index` prints the content of whatever the path is. A symlink only shows its target
-        // string, but a hardlink to a file elsewhere would show that file's content, so only plain
-        // single-link regular files are allowed.
-        let meta = std::fs::symlink_metadata(root.join(path)).map_err(|_| "cannot read file".to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if meta.is_file() && meta.nlink() > 1 {
-                return Err("refusing to show a hard-linked file".to_string());
-            }
-        }
-        if meta.is_dir() {
-            return Err("path is a directory".to_string());
-        }
+        ensure_plain_untracked(&root, path)?;
     }
     let mut cmd = base_command(&root);
     cmd.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
@@ -257,6 +283,48 @@ pub async fn diff(dir: &Path, status: &GitStatus, path: &str, staged: bool) -> R
         return Err("git diff failed".to_string());
     }
     Ok((String::from_utf8_lossy(&out).into_owned(), truncated))
+}
+
+/// Stages all working-tree changes (including untracked) for a single validated path.
+pub async fn stage(dir: &Path, status: &GitStatus, path: &str) -> Result<(), String> {
+    let file = find_changed_file(status, path)?;
+    if !file.unstaged() && !file.untracked() {
+        return Err("file has no unstaged changes".to_string());
+    }
+    let root = repo_root(dir).await?;
+    if file.untracked() {
+        ensure_plain_untracked(&root, path)?;
+    }
+    run_git_checked(&root, &["add", "--", path], "git add").await
+}
+
+/// Unstages a single validated path back to the working tree.
+pub async fn unstage(dir: &Path, status: &GitStatus, path: &str) -> Result<(), String> {
+    let file = find_changed_file(status, path)?;
+    if !file.staged() {
+        return Err("file has no staged changes".to_string());
+    }
+    let root = repo_root(dir).await?;
+    if has_head(&root).await? {
+        run_git_checked(&root, &["reset", "-q", "HEAD", "--", path], "git reset").await
+    } else {
+        run_git_checked(&root, &["rm", "--cached", "-q", "--", path], "git rm --cached").await
+    }
+}
+
+/// Discards working-tree changes for a single validated path (or removes an untracked file).
+pub async fn discard(dir: &Path, status: &GitStatus, path: &str) -> Result<(), String> {
+    let file = find_changed_file(status, path)?;
+    if !file.unstaged() && !file.untracked() {
+        return Err("file has no unstaged changes to discard".to_string());
+    }
+    let root = repo_root(dir).await?;
+    if file.untracked() {
+        ensure_plain_untracked(&root, path)?;
+        run_git_checked(&root, &["clean", "-fd", "--", path], "git clean").await
+    } else {
+        run_git_checked(&root, &["checkout", "--", path], "git checkout").await
+    }
 }
 
 #[cfg(test)]
@@ -399,6 +467,63 @@ mod tests {
         assert!(err.contains("hard-linked"), "{err}");
         assert!(diff(&dir, &st, "plain.txt", false).await.unwrap().0.contains("+ok"));
         let _ = std::fs::remove_file(outside);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn stage_unstage_and_discard_work_on_real_repo() {
+        let dir = temp_repo();
+        std::fs::write(dir.join("a.txt"), "one\nchanged\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "brand new\n").unwrap();
+
+        let st = status(&dir).await.unwrap();
+        stage(&dir, &st, "a.txt").await.unwrap();
+        stage(&dir, &st, "new.txt").await.unwrap();
+
+        let st_staged = status(&dir).await.unwrap();
+        assert!(st_staged.files.iter().find(|f| f.path == "a.txt").unwrap().staged());
+        assert!(st_staged.files.iter().find(|f| f.path == "new.txt").unwrap().staged());
+
+        unstage(&dir, &st_staged, "a.txt").await.unwrap();
+        unstage(&dir, &st_staged, "new.txt").await.unwrap();
+
+        let st_unstaged = status(&dir).await.unwrap();
+        assert!(st_unstaged.files.iter().find(|f| f.path == "a.txt").unwrap().unstaged());
+        assert!(st_unstaged.files.iter().find(|f| f.path == "new.txt").unwrap().untracked());
+
+        discard(&dir, &st_unstaged, "a.txt").await.unwrap();
+        discard(&dir, &st_unstaged, "new.txt").await.unwrap();
+
+        let st_clean = status(&dir).await.unwrap();
+        assert!(st_clean.files.is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(!dir.join("new.txt").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn unstage_works_on_unborn_head_and_rejects_untracked_or_outside() {
+        let dir = std::env::temp_dir().join(format!("gitunborn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap(), "init", "-q", "-b", "main"])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok);
+        std::fs::write(dir.join("first.txt"), "hi\n").unwrap();
+
+        let st = status(&dir).await.unwrap();
+        stage(&dir, &st, "first.txt").await.unwrap();
+        let st_staged = status(&dir).await.unwrap();
+        assert!(st_staged.files[0].staged());
+
+        unstage(&dir, &st_staged, "first.txt").await.unwrap();
+        let st_after = status(&dir).await.unwrap();
+        assert!(st_after.files[0].untracked());
+        assert!(stage(&dir, &st_after, "../outside.txt").await.is_err());
+        assert!(discard(&dir, &st_staged, "first.txt").await.is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -68,15 +68,17 @@ describe("NativeChatProse", () => {
         </ChatFileLinkContext.Provider>,
       );
 
-    it("makes inline-code and linked markdown paths tappable when a viewer is available", () => {
+    it("makes inline-code and linked markdown and pathed code paths tappable when a viewer is available", () => {
       const out = withViewer(
-        "Xem `docs/plan.md`, [spec](specs/a.md) và [abs](file:///w/AGENTS.md#L3). Còn `main.rs` và [web](https://e.com/x.md).",
+        "Xem `docs/plan.md`, `src/App.tsx:12`, [spec](specs/a.md) và [abs](file:///w/AGENTS.md#L3). Còn `main.rs`, `console.log` và [web](https://e.com/x.md).",
       );
-      expect((out.match(/<button/g) ?? []).length).toBe(3);
+      expect((out.match(/<button/g) ?? []).length).toBe(4);
       expect(out).toContain('title="docs/plan.md"');
+      expect(out).toContain('title="src/App.tsx:12"');
       expect(out).toContain('title="specs/a.md"');
-      expect(out).toContain('title="/w/AGENTS.md"');
+      expect(out).toContain('title="/w/AGENTS.md:3"');
       expect(out).toMatch(/<code[^>]*>main\.rs<\/code>/);
+      expect(out).toMatch(/<code[^>]*>console\.log<\/code>/);
       expect(out).toContain('href="https://e.com/x.md"');
     });
 

@@ -150,4 +150,5 @@ gh api repos/chavisnguyen/homebrew-cmob/contents/Formula/cmob.rb --jq '.content'
 | v0.3.5 | 2026-11-30 | ✓ |
 | v0.3.6 | 2026-11-30 | ✓ |
 | v0.3.7 | 2026-11-30 | ✓ |
-| v0.3.8 | 2026-11-30 | pending |
+| v0.3.8 | 2026-11-30 | ✓ |
+| v0.3.9 | 2026-12-01 | pending |

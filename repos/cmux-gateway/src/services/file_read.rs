@@ -1,9 +1,11 @@
-//! Read-only file preview for markdown/text files referenced from chat (`mobile.file.read`).
+//! Read-only file preview for markdown, text, and workspace source files (`mobile.file.read`).
 //!
 //! Mirrors what cmux does when a path in the conversation is clicked (`cmux markdown open <path>`
-//! opens a read-only, live-reloading panel; see `.context/cmux_markdown_surface.md`), but returns
-//! the content to the phone instead. Safety model: the file must resolve (after symlink
-//! canonicalisation) inside the workspace directory, have an allow-listed extension, and is capped.
+//! opens a read-only, live-reloading panel; see `.context/cmux_markdown_surface.md`), and extends
+//! it to workspace code/config files plus allowlisted external agent plan directories
+//! (`~/.claude/plans`, `~/.codex/plans`). Safety model: the file must resolve (after symlink
+//! canonicalisation) inside the workspace directory or an allowlisted plan directory, have an
+//! allow-listed text/code extension, contain no NUL bytes, and is capped at `MAX_BYTES`.
 
 use serde::Serialize;
 use std::io::Read;
@@ -11,11 +13,42 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub const MAX_BYTES: u64 = 512 * 1024;
-const ALLOWED_EXTENSIONS: [&str; 4] = ["md", "mdx", "markdown", "txt"];
+const MARKDOWN_EXTENSIONS: [&str; 4] = ["md", "mdx", "markdown", "txt"];
+const WORKSPACE_TEXT_EXTENSIONS: &[&str] = &[
+    "md", "mdx", "markdown", "txt",
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts",
+    "json", "jsonc", "toml", "yaml", "yml", "ini", "conf", "cfg", "lock",
+    "css", "scss", "sass", "less", "html", "htm", "xml", "svg",
+    "py", "pyi", "go", "mod", "sum", "swift", "kt", "kts", "java",
+    "c", "cc", "cpp", "cxx", "h", "hh", "hpp",
+    "sh", "bash", "zsh", "fish", "ps1",
+    "sql", "graphql", "gql", "proto", "prisma",
+    "rb", "php", "lua", "zig", "nix", "ex", "exs", "erl", "hs", "ml", "mli",
+    "diff", "patch", "log", "csv", "tsv", "vue", "svelte", "astro",
+];
+const WORKSPACE_TEXT_FILENAMES: &[&str] = &[
+    "Makefile",
+    "Dockerfile",
+    "Containerfile",
+    "Justfile",
+    "Rakefile",
+    "Gemfile",
+    "Procfile",
+    "LICENSE",
+    "README",
+    "CHANGELOG",
+    ".gitignore",
+    ".gitattributes",
+    ".editorconfig",
+    ".prettierrc",
+    ".eslintrc",
+    ".npmrc",
+    ".nvmrc",
+];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FileRead {
-    /// Path relative to the workspace directory (falls back to the file name).
+    /// Path relative to the workspace directory (or absolute path for external plan files).
     pub path: String,
     pub name: String,
     pub size: u64,
@@ -32,6 +65,7 @@ pub enum FileReadError {
     NotFound,
     OutsideWorkspace,
     UnsupportedType,
+    BinaryFile,
     NotAFile,
     Io(String),
 }
@@ -42,18 +76,68 @@ impl FileReadError {
             Self::InvalidPath => "Invalid file path.".into(),
             Self::NotFound => "File not found in this workspace.".into(),
             Self::OutsideWorkspace => "File is outside this workspace.".into(),
-            Self::UnsupportedType => "Only markdown and text files can be opened.".into(),
+            Self::UnsupportedType => "This file type cannot be opened in the text viewer.".into(),
+            Self::BinaryFile => "Binary files cannot be opened in the text viewer.".into(),
             Self::NotAFile => "Path is not a file.".into(),
             Self::Io(e) => format!("Could not read file: {e}"),
         }
     }
 }
 
-/// Resolves `raw` (relative to `root`, absolute, or `file://`) and reads it if allowed.
+fn default_external_plan_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".claude").join("plans"));
+        dirs.push(home.join(".codex").join("plans"));
+    }
+    dirs
+}
+
+fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+fn is_markdown_or_text_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MARKDOWN_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+fn is_workspace_text_file(path: &Path) -> bool {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && WORKSPACE_TEXT_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(ext))
+    {
+        return true;
+    }
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            WORKSPACE_TEXT_FILENAMES
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(name))
+        })
+}
+
+/// Resolves `raw` (relative to `root`, absolute, `~/...`, or `file://`) and reads it if allowed.
 pub fn read_workspace_file(
     root: &Path,
     raw: &str,
     since_mtime_ms: Option<u64>,
+) -> Result<FileRead, FileReadError> {
+    read_workspace_file_with_allowlist(root, raw, since_mtime_ms, &default_external_plan_dirs())
+}
+
+pub fn read_workspace_file_with_allowlist(
+    root: &Path,
+    raw: &str,
+    since_mtime_ms: Option<u64>,
+    external_dirs: &[PathBuf],
 ) -> Result<FileRead, FileReadError> {
     let raw = raw.trim();
     let raw = raw.strip_prefix("file://").unwrap_or(raw);
@@ -61,9 +145,15 @@ pub fn read_workspace_file(
         return Err(FileReadError::InvalidPath);
     }
 
-    let candidate = Path::new(raw);
-    let joined: PathBuf = if candidate.is_absolute() {
-        candidate.to_path_buf()
+    let is_tilde = raw.starts_with("~/");
+    let candidate = if is_tilde {
+        expand_tilde(raw)
+    } else {
+        PathBuf::from(raw)
+    };
+    let explicit_external_candidate = candidate.is_absolute();
+    let joined: PathBuf = if explicit_external_candidate {
+        candidate
     } else {
         root.join(candidate)
     };
@@ -73,16 +163,39 @@ pub fn read_workspace_file(
         std::io::ErrorKind::NotFound => FileReadError::NotFound,
         _ => FileReadError::Io(e.to_string()),
     })?;
+
     // `canonicalize` resolved `..` and symlinks, so a prefix check is a real containment check.
-    if !canon.starts_with(&root_canon) {
-        return Err(FileReadError::OutsideWorkspace);
+    if canon.starts_with(&root_canon) {
+        if !is_workspace_text_file(&canon) {
+            return Err(FileReadError::UnsupportedType);
+        }
+        let path = canon
+            .strip_prefix(&root_canon)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| {
+                canon
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        return read_checked_file(&canon, path, since_mtime_ms);
     }
 
-    let path = canon
-        .strip_prefix(&root_canon)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| canon.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    read_allowed(&canon, path, since_mtime_ms)
+    if explicit_external_candidate {
+        let in_external = external_dirs
+            .iter()
+            .filter_map(|dir| dir.canonicalize().ok())
+            .any(|dir_canon| canon.starts_with(&dir_canon));
+        if in_external {
+            if !is_markdown_or_text_ext(&canon) {
+                return Err(FileReadError::UnsupportedType);
+            }
+            let display = canon.to_string_lossy().into_owned();
+            return read_checked_file(&canon, display, since_mtime_ms);
+        }
+    }
+
+    Err(FileReadError::OutsideWorkspace)
 }
 
 /// Reads the markdown/text file behind a cmux markdown tab (`file`, taken from cmux's own session
@@ -100,32 +213,34 @@ pub fn read_markdown_surface_file(
     })?;
     match rel.map(str::trim).filter(|r| !r.is_empty()) {
         None => {
+            if !is_markdown_or_text_ext(&canon) {
+                return Err(FileReadError::UnsupportedType);
+            }
             let display = canon.to_string_lossy().into_owned();
-            read_allowed(&canon, display, since_mtime_ms)
+            read_checked_file(&canon, display, since_mtime_ms)
         }
         Some(rel) => {
             let root = canon.parent().ok_or(FileReadError::InvalidPath)?;
-            let mut read = read_workspace_file(root, rel, since_mtime_ms)?;
-            read.path = root.join(&read.path).to_string_lossy().into_owned();
+            let mut read = read_workspace_file_with_allowlist(root, rel, since_mtime_ms, &[])?;
+            if !Path::new(&read.path).is_absolute() {
+                read.path = root.join(&read.path).to_string_lossy().into_owned();
+            }
+            // Sibling links inside a cmux markdown surface stay restricted to markdown/text
+            // unless opened inside a workspace tab.
+            if !is_markdown_or_text_ext(Path::new(&read.path)) {
+                return Err(FileReadError::UnsupportedType);
+            }
             Ok(read)
         }
     }
 }
 
-/// Extension allow-list, size cap and read for an already containment-checked canonical path.
-fn read_allowed(
+/// Size cap, NUL-byte binary guard, and mtime read for an already containment-checked canonical path.
+fn read_checked_file(
     canon: &Path,
     path: String,
     since_mtime_ms: Option<u64>,
 ) -> Result<FileRead, FileReadError> {
-    let ext_ok = canon
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ALLOWED_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(e)));
-    if !ext_ok {
-        return Err(FileReadError::UnsupportedType);
-    }
-
     let meta = std::fs::metadata(canon).map_err(|e| FileReadError::Io(e.to_string()))?;
     if !meta.is_file() {
         return Err(FileReadError::NotAFile);
@@ -148,6 +263,9 @@ fn read_allowed(
     std::fs::File::open(canon)
         .and_then(|f| f.take(MAX_BYTES).read_to_end(&mut buf))
         .map_err(|e| FileReadError::Io(e.to_string()))?;
+    if buf.contains(&0) {
+        return Err(FileReadError::BinaryFile);
+    }
     Ok(FileRead {
         path,
         name,
@@ -210,15 +328,79 @@ mod tests {
     }
 
     #[test]
-    fn rejects_other_types_missing_dirs_and_bad_input() {
+    fn reads_workspace_code_and_rejects_unsupported_binary_and_bad_input() {
         let root = scratch();
         std::fs::write(root.join("a.rs"), "fn main(){}").unwrap();
+        std::fs::write(root.join("Makefile"), "all:\n\techo hi\n").unwrap();
+        std::fs::write(root.join("photo.png"), b"not really png").unwrap();
+        std::fs::write(root.join("nulls.txt"), b"abc\0def").unwrap();
         std::fs::create_dir_all(root.join("dir.md")).unwrap();
-        assert_eq!(read_workspace_file(&root, "a.rs", None), Err(FileReadError::UnsupportedType));
+
+        let rs = read_workspace_file(&root, "a.rs", None).unwrap();
+        assert_eq!(rs.content, "fn main(){}");
+        assert_eq!(rs.path, "a.rs");
+        assert_eq!(read_workspace_file(&root, "Makefile", None).unwrap().name, "Makefile");
+
+        assert_eq!(read_workspace_file(&root, "photo.png", None), Err(FileReadError::UnsupportedType));
+        assert_eq!(read_workspace_file(&root, "nulls.txt", None), Err(FileReadError::BinaryFile));
         assert_eq!(read_workspace_file(&root, "missing.md", None), Err(FileReadError::NotFound));
         assert_eq!(read_workspace_file(&root, "dir.md", None), Err(FileReadError::NotAFile));
         assert_eq!(read_workspace_file(&root, "", None), Err(FileReadError::InvalidPath));
         assert_eq!(read_workspace_file(&root, "a\0.md", None), Err(FileReadError::InvalidPath));
+    }
+
+    #[test]
+    fn reads_allowlisted_external_plan_dirs_only_for_markdown_and_absolute_paths() {
+        let root = scratch();
+        let plans = scratch();
+        let outside = scratch();
+        std::fs::write(plans.join("sprint.md"), "# Sprint\n").unwrap();
+        std::fs::write(plans.join("secret.json"), "{}").unwrap();
+        std::fs::write(outside.join("other.md"), "nope").unwrap();
+
+        let allow = vec![plans.clone()];
+        let abs_plan = plans.join("sprint.md");
+        let got = read_workspace_file_with_allowlist(
+            &root,
+            abs_plan.to_str().unwrap(),
+            None,
+            &allow,
+        )
+        .unwrap();
+        assert_eq!(got.content, "# Sprint\n");
+        assert_eq!(got.path, abs_plan.to_string_lossy());
+
+        // Non-markdown files inside external plan dirs stay blocked.
+        assert_eq!(
+            read_workspace_file_with_allowlist(
+                &root,
+                plans.join("secret.json").to_str().unwrap(),
+                None,
+                &allow,
+            ),
+            Err(FileReadError::UnsupportedType)
+        );
+
+        // Relative `..` traversal must not escape the workspace even into an allowlisted dir.
+        let rel_to_plan = format!("../{}/sprint.md", plans.file_name().unwrap().to_string_lossy());
+        assert_eq!(
+            read_workspace_file_with_allowlist(&root, &rel_to_plan, None, &allow),
+            Err(FileReadError::OutsideWorkspace)
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.join("other.md"), plans.join("escape.md")).unwrap();
+            assert_eq!(
+                read_workspace_file_with_allowlist(
+                    &root,
+                    plans.join("escape.md").to_str().unwrap(),
+                    None,
+                    &allow,
+                ),
+                Err(FileReadError::OutsideWorkspace)
+            );
+        }
     }
 
     #[test]

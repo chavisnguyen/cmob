@@ -296,8 +296,11 @@ Client: composer is a `<textarea>` (Enter = newline, only the arrow sends); sent
 Params `{period: "today"|"week"|"30days"|"month", refresh?: bool}` → `{status, error?, data?, updated_at}`.
 Source: `repos/cmux-gateway/src/services/spend.rs`, `repos/cmux-gateway/src/transport/rpc/host_tools.rs`. Details in `.context/codeburn_integration.md`.
 
-## `mobile.file.read` (added 2026-11-27)
-Params `{workspace_id, path, since_mtime_ms?}`; `path` relative to the workspace dir, absolute, or `file://`. Result `{path, name, size, mtime_ms, unchanged, truncated, content}`; errors are `invalid_params` ("File not found in this workspace.", "File is outside this workspace.", "Only markdown and text files can be opened.", ...).
+## `mobile.file.read` (added 2026-11-27, extended 2026-12-01)
+Params `{workspace_id, path, since_mtime_ms?}`; `path` relative to the workspace dir, absolute, `~/...`, or `file://`.
+- Inside `workspace_dir()`: allows markdown, text, and common source/config extensions + extensionless build files (`WORKSPACE_TEXT_EXTENSIONS`, `WORKSPACE_TEXT_FILENAMES` in `repos/cmux-gateway/src/services/file_read.rs:17-48`), capped at 512 KiB, rejecting NUL-byte binaries (`BinaryFile`).
+- Explicit absolute / `~/...` / `file://` paths outside `workspace_dir()` are additionally permitted inside allowlisted external plan directories (`~/.claude/plans`, `~/.codex/plans`) for markdown/text extensions only (`MARKDOWN_EXTENSIONS`), still canonicalize-checked against symlink escapes.
+Result `{path, name, size, mtime_ms, unchanged, truncated, content}`; errors are `invalid_params`.
 Source: `repos/cmux-gateway/src/services/file_read.rs`, `repos/cmux-gateway/src/transport/rpc/host_tools.rs`. Design in `.context/cmux_markdown_surface.md`.
 
 ## `mobile.chat.readImage` + event `user-image` (added 2026-11-27)
@@ -305,3 +308,7 @@ Event `{kind:"user-image", image_id, media_type}` follows the `user` event of a 
 
 ### `mobile.markdown.read` (0.3.8)
 Params `{ "surface_id": string, "path"?: string, "since_mtime_ms"?: number }`. Result: same shape as `mobile.file.read` (`path` absolute, `unchanged` when `since_mtime_ms` matches). Resolves the markdown tab's file from cmux's session snapshot; see `.context/cmux_markdown_surface.md`.
+
+## `mobile.git.stage`, `mobile.git.unstage`, `mobile.git.discard` (added 2026-12-01)
+Params `{ "workspace_id"?: string, "path": string }`. Each validates `path` against `git status --porcelain=v1 -b -z`, passes `path` after `--` to `git add` / `git reset -q HEAD` (or `git rm --cached -q` on unborn HEAD) / `git checkout` or `git clean -fd` (with hardlink guard for untracked files), and returns the refreshed `{ "directory": string, "status": GitStatus }`.
+Source: `repos/cmux-gateway/src/io/git_view.rs`, `repos/cmux-gateway/src/transport/rpc/host_tools.rs`, `repos/cmux-gateway/src/protocol/rpc.rs`.
