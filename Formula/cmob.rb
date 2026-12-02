@@ -1,7 +1,7 @@
 class Cmob < Formula
   desc "Watch and control your cmux terminals and coding agents from a phone"
   homepage "https://github.com/chavisnguyen/cmob"
-  version "0.3.10"
+  version "0.3.11"
   license "MIT"
 
   # This file is generated from packaging/homebrew/cmob.rb.template by the
@@ -13,18 +13,21 @@ class Cmob < Formula
   end
 
   on_macos do
+    depends_on arch: :arm64
     on_arm do
-      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.10/cmob-macos-arm64"
-      sha256 "bef9d71366a17923fca0307eed1835dcbf8bf3eeb6274f5facd2cdcf51843e07"
+      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.11/cmob-macos-arm64"
+      sha256 "98435d62277aa475f248a19e5e71c97588982203d11aa312d885cfb300f445f6"
     end
-    on_intel do
-      url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.10/cmob-macos-x64"
-      sha256 "23973c6e309f6b9b63cbc0546740677fbc7ae8e33683404ff41f5d7c18333108"
-    end
+    # Intel macOS builds disabled to speed up releases (Apple Silicon arm64 only):
+    # on_intel do
+    #   url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.11/cmob-macos-x64"
+    #   sha256 "{{SHA_X64}}"
+    # end
   end
 
   def install
-    asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
+    # asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
+    asset = "cmob-macos-arm64"
     bin.install asset => "cmob"
   end
 
