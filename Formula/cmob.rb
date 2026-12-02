@@ -1,7 +1,7 @@
 class Cmob < Formula
   desc "Watch and control your cmux terminals and coding agents from a phone"
   homepage "https://github.com/chavisnguyen/cmob"
-  version "0.3.11"
+  version "0.3.12"
   license "MIT"
 
   # This file is generated from packaging/homebrew/cmob.rb.template by the
@@ -16,8 +16,8 @@ class Cmob < Formula
   # the formula for every platform tag; depends_on blocks unsupported installs.
   depends_on :macos
   depends_on arch: :arm64
-  url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.11/cmob-macos-arm64"
-  sha256 "98435d62277aa475f248a19e5e71c97588982203d11aa312d885cfb300f445f6"
+  url "https://github.com/chavisnguyen/cmob/releases/download/v0.3.12/cmob-macos-arm64"
+  sha256 "38121674aff0764f5979153be28979b1022f7170ff1fbc10127eb67f737ce719"
 
   def install
     # asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
