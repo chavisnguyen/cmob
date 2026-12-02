@@ -13,18 +13,21 @@ class Cmob < Formula
   end
 
   on_macos do
+    depends_on arch: :arm64
     on_arm do
       url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-arm64"
       sha256 "{{SHA_ARM}}"
     end
-    on_intel do
-      url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-x64"
-      sha256 "{{SHA_X64}}"
-    end
+    # Intel macOS builds disabled to speed up releases (Apple Silicon arm64 only):
+    # on_intel do
+    #   url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-x64"
+    #   sha256 "{{SHA_X64}}"
+    # end
   end
 
   def install
-    asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
+    # asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
+    asset = "cmob-macos-arm64"
     bin.install asset => "cmob"
   end
 
