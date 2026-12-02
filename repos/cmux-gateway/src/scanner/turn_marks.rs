@@ -90,6 +90,165 @@ pub fn cached_codex_mark(path: &str) -> Option<Mark> {
     cached_last_mark(path, "codex", codex_last_mark)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexApprovalsReviewer {
+    User,
+    AutoReview,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodexPermissionOwnership {
+    pub approvals_reviewer: Option<CodexApprovalsReviewer>,
+    pub approval_policy_never: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CodexPermissionCursor {
+    mtime_ns: u128,
+    len: u64,
+    offset: u64,
+    carry: String,
+    ownership: CodexPermissionOwnership,
+}
+
+static PERMISSION_OWNERSHIP_CACHE: LazyLock<Mutex<HashMap<String, CodexPermissionCursor>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn parse_codex_permission_record(v: &serde_json::Value, out: &mut CodexPermissionOwnership) {
+    let payload = match v.get("type").and_then(|t| t.as_str()) {
+        Some("turn_context") => v.get("payload"),
+        Some("event_msg")
+            if v.pointer("/payload/type").and_then(|t| t.as_str())
+                == Some("thread_settings_applied") =>
+        {
+            v.pointer("/payload/thread_settings")
+        }
+        _ => None,
+    };
+    let Some(settings) = payload else {
+        return;
+    };
+    if let Some(reviewer) = settings.get("approvals_reviewer").and_then(|r| r.as_str()) {
+        match reviewer {
+            "user" => out.approvals_reviewer = Some(CodexApprovalsReviewer::User),
+            "auto_review" | "guardian_subagent" => {
+                out.approvals_reviewer = Some(CodexApprovalsReviewer::AutoReview);
+            }
+            _ => {}
+        }
+    }
+    if let Some(policy) = settings.get("approval_policy").and_then(|p| p.as_str()) {
+        match policy {
+            "never" => out.approval_policy_never = Some(true),
+            "on-request" | "on-failure" | "untrusted" => out.approval_policy_never = Some(false),
+            _ => {}
+        }
+    }
+}
+
+/// Incrementally tracks Codex `approvals_reviewer` and `approval_policy` from offset 0 so
+/// `turn_context` / `thread_settings_applied` entries past the 1 MB tail remain visible.
+/// Evicts the entry and returns `None` if the rollout becomes unreadable (Orca STA-7698).
+pub fn cached_codex_permission_ownership(path: &str) -> Option<CodexPermissionOwnership> {
+    let Ok(meta) = fs::metadata(path) else {
+        if let Ok(mut cache) = PERMISSION_OWNERSHIP_CACHE.lock() {
+            cache.remove(path);
+        }
+        return None;
+    };
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let len = meta.len();
+
+    let mut cursor = {
+        let cache = PERMISSION_OWNERSHIP_CACHE.lock().ok()?;
+        if let Some(existing) = cache.get(path) {
+            if existing.mtime_ns == mtime_ns && existing.len == len {
+                return Some(existing.ownership);
+            }
+            if len >= existing.offset {
+                existing.clone()
+            } else {
+                CodexPermissionCursor::default()
+            }
+        } else {
+            CodexPermissionCursor::default()
+        }
+    };
+
+    if len > cursor.offset {
+        let Ok(mut f) = fs::File::open(path) else {
+            if let Ok(mut cache) = PERMISSION_OWNERSHIP_CACHE.lock() {
+                cache.remove(path);
+            }
+            return None;
+        };
+        if f.seek(SeekFrom::Start(cursor.offset)).is_err() {
+            if let Ok(mut cache) = PERMISSION_OWNERSHIP_CACHE.lock() {
+                cache.remove(path);
+            }
+            return None;
+        }
+        let mut buf = Vec::new();
+        let Ok(read_bytes) = f.read_to_end(&mut buf) else {
+            if let Ok(mut cache) = PERMISSION_OWNERSHIP_CACHE.lock() {
+                cache.remove(path);
+            }
+            return None;
+        };
+        cursor.offset = cursor.offset.saturating_add(read_bytes as u64);
+        let chunk = String::from_utf8_lossy(&buf);
+        let mut combined = String::with_capacity(cursor.carry.len() + chunk.len());
+        combined.push_str(&cursor.carry);
+        combined.push_str(&chunk);
+        let ends_with_newline = combined.ends_with('\n');
+        let mut lines = combined.split('\n').peekable();
+        cursor.carry.clear();
+        while let Some(raw) = lines.next() {
+            let trimmed = raw.trim();
+            let is_incomplete_tail = lines.peek().is_none() && !ends_with_newline;
+            if is_incomplete_tail {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    parse_codex_permission_record(&v, &mut cursor.ownership);
+                } else if !trimmed.is_empty() {
+                    cursor.carry.push_str(raw);
+                }
+                break;
+            }
+            if trimmed.is_empty() || !(trimmed.contains("turn_context") || trimmed.contains("thread_settings_applied")) {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                parse_codex_permission_record(&v, &mut cursor.ownership);
+            }
+        }
+    }
+
+    cursor.mtime_ns = mtime_ns;
+    cursor.len = len;
+    let ownership = cursor.ownership;
+    if let Ok(mut cache) = PERMISSION_OWNERSHIP_CACHE.lock() {
+        if cache.len() >= MAX_MARK_CACHE && !cache.contains_key(path) {
+            cache.clear();
+        }
+        cache.insert(path.to_string(), cursor);
+    }
+    Some(ownership)
+}
+
+/// Whether a Codex rollout's current permission policy delegates approvals away from the user
+/// (`approvals_reviewer = "auto_review" | "guardian_subagent"` or `approval_policy = "never"`).
+pub fn codex_permission_is_non_human(path: &str) -> bool {
+    cached_codex_permission_ownership(path).is_some_and(|o| {
+        o.approvals_reviewer == Some(CodexApprovalsReviewer::AutoReview)
+            || o.approval_policy_never == Some(true)
+    })
+}
+
 static ACTIVITY_CACHE: LazyLock<Mutex<HashMap<(String, &'static str), (u128, u64, Option<f64>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -397,5 +556,57 @@ mod tests {
         assert_eq!(parse_rfc3339_secs("2026-11-12T10:47:18.500Z"), Some(1_794_480_438.5));
         assert!(parse_rfc3339_secs("2026-11-12 10:47:18").is_none());
         assert!(parse_rfc3339_secs("2026-13-01T00:00:00Z").is_none());
+    }
+
+    #[test]
+    fn codex_permission_ownership_tracks_auto_review_updates_and_deletes() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("cmux-codex-rev-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("rollout.jsonl");
+        let ps = p.to_string_lossy().into_owned();
+
+        fs::write(
+            &p,
+            "{\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .unwrap();
+        assert!(codex_permission_is_non_human(&ps));
+
+        // Simulate > 1 MB rollout growth so initial turn_context falls before TAIL_BYTES.
+        {
+            let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
+            let filler = format!("{{\"type\":\"response_item\",\"payload\":{{\"pad\":\"{}\"}}}}\n", "x".repeat(4096));
+            for _ in 0..300 {
+                f.write_all(filler.as_bytes()).unwrap();
+            }
+        }
+        assert!(codex_permission_is_non_human(&ps));
+
+        // Thread settings update switching back to user + on-request restores human ownership.
+        {
+            let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
+            f.write_all(
+                b"{\"type\":\"event_msg\",\"payload\":{\"type\":\"thread_settings_applied\",\"thread_settings\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"user\"}}}\n",
+            )
+            .unwrap();
+        }
+        assert!(!codex_permission_is_non_human(&ps));
+
+        // Legacy guardian_subagent or approval_policy = never is treated as non-human.
+        {
+            let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
+            f.write_all(
+                b"{\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"guardian_subagent\"}}\n",
+            )
+            .unwrap();
+        }
+        assert!(codex_permission_is_non_human(&ps));
+
+        // Removing the rollout clears the cached auto_review state (STA-7698).
+        fs::remove_file(&p).unwrap();
+        assert!(!codex_permission_is_non_human(&ps));
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

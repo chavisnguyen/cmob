@@ -548,12 +548,14 @@ impl HookSessionRecord {
 
     /// What the transcript says about a turn the hook still reports as Working or Waiting:
     /// - finished => Done, interrupted (Esc) => Idle
+    /// - if Codex `PermissionRequest` is owned by `auto_review` or `approval_policy = "never"` (Orca STA-7698) => Working
     /// - if hook says Waiting (`PermissionRequest` / `needsInput`), yet the transcript kept
-    ///   recording new reasoning/tool activity >1.5s after `updated_at` => Working
+    ///   recording new reasoning/tool activity >0.35s after `updated_at` => Working
     /// - otherwise => None (trust the hook).
     fn transcript_override(&self, base: AgentLifecycleState) -> Option<AgentLifecycleState> {
         use crate::scanner::turn_marks::{
-            cached_claude_mark, cached_codex_mark, cached_latest_activity_at, TurnMark,
+            cached_claude_mark, cached_codex_mark, cached_latest_activity_at,
+            codex_permission_is_non_human, TurnMark,
         };
         let kind = crate::cmux::agents::spec_for(self.resolved_agent_kind()).map(|s| s.kind)?;
         if kind == "antigravity" {
@@ -586,8 +588,16 @@ impl HookSessionRecord {
             }
         }
         if base == AgentLifecycleState::Waiting
+            && kind == "codex"
+            && self.hook_event_name.as_deref() == Some("PermissionRequest")
+            && self.tool_name.as_deref() != Some("request_user_input")
+            && codex_permission_is_non_human(path)
+        {
+            return Some(AgentLifecycleState::Working);
+        }
+        if base == AgentLifecycleState::Waiting
             && matches!(kind, "codex" | "claude")
-            && cached_latest_activity_at(path, kind).is_some_and(|ts| ts >= updated + 1.5)
+            && cached_latest_activity_at(path, kind).is_some_and(|ts| ts >= updated + 0.35)
         {
             return Some(AgentLifecycleState::Working);
         }
@@ -1306,6 +1316,41 @@ mod tests {
         rec.runtime_status = Some("needsInput".into());
         assert_eq!(rec.resolved_lifecycle(), AgentLifecycleState::Waiting);
         assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Working);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn codex_permission_request_with_auto_review_or_never_stays_working() {
+        let dir = std::env::temp_dir().join(format!("cmux-codex-own-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let t = dir.join("rollout.jsonl");
+        let now = unix_now();
+        fs::write(
+            &t,
+            "{\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .unwrap();
+
+        let mut rec = working_record(now, Some(t.to_string_lossy().into_owned()));
+        rec.agent_kind = Some("codex".into());
+        rec.hook_event_name = Some("PermissionRequest".into());
+        rec.agent_lifecycle = Some("needsInput".into());
+        rec.runtime_status = Some("needsInput".into());
+        assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Working);
+
+        // request_user_input still blocks a human even under auto_review (#9861).
+        rec.tool_name = Some("request_user_input".into());
+        assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Waiting);
+
+        // Switching back to user + on-request makes normal PermissionRequest wait again.
+        rec.tool_name = Some("Bash".into());
+        fs::write(
+            &t,
+            "{\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\"user\"}}\n",
+        )
+        .unwrap();
+        assert_eq!(rec.live_lifecycle(), AgentLifecycleState::Waiting);
+
         let _ = fs::remove_dir_all(dir);
     }
 

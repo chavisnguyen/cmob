@@ -18,6 +18,10 @@ pub use crate::domain::notification_text::{
 /// Matches Orca `AGENT_DONE_QUIET_MS` (ref/orca/src/shared/agent-status/lifecycle/agent-transitions.ts:11).
 pub const AGENT_DONE_QUIET_MS: u64 = 1_500;
 
+/// Brief quiet window before alerting on `Waiting` (`PermissionRequest` / `needsInput`), so
+/// fast auto-approved or post-tool-resolved calls never spam push or desktop banners.
+pub const AGENT_WAITING_QUIET_MS: u64 = 1_500;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SurfaceContext {
     pub workspace_title: Option<String>,
@@ -60,6 +64,12 @@ struct PendingDone {
     record: HookSessionRecord,
 }
 
+#[derive(Debug, Clone)]
+struct PendingWaiting {
+    deadline: Instant,
+    record: HookSessionRecord,
+}
+
 #[derive(Debug, Clone, Default)]
 struct SurfaceTracker {
     session_id: String,
@@ -67,6 +77,7 @@ struct SurfaceTracker {
     working_seen: bool,
     announced_turn_stamp: Option<f64>,
     pending_done: Option<PendingDone>,
+    pending_waiting: Option<PendingWaiting>,
     active_alert: bool,
 }
 
@@ -74,20 +85,29 @@ struct SurfaceTracker {
 /// (ref/orca/src/main/runtime/push/notifications/terminal-agent-turn-news.ts).
 pub struct NotificationEngine {
     quiet_window: Duration,
+    waiting_quiet_window: Duration,
     trackers: HashMap<String, SurfaceTracker>,
     seq: u64,
 }
 
 impl Default for NotificationEngine {
     fn default() -> Self {
-        Self::new(Duration::from_millis(AGENT_DONE_QUIET_MS))
+        Self::with_quiet_windows(
+            Duration::from_millis(AGENT_DONE_QUIET_MS),
+            Duration::from_millis(AGENT_WAITING_QUIET_MS),
+        )
     }
 }
 
 impl NotificationEngine {
     pub fn new(quiet_window: Duration) -> Self {
+        Self::with_quiet_windows(quiet_window, Duration::ZERO)
+    }
+
+    pub fn with_quiet_windows(quiet_window: Duration, waiting_quiet_window: Duration) -> Self {
         Self {
             quiet_window,
+            waiting_quiet_window,
             trackers: HashMap::new(),
             seq: 0,
         }
@@ -115,6 +135,7 @@ impl NotificationEngine {
                 working_seen: lifecycle == AgentLifecycleState::Working,
                 announced_turn_stamp: None,
                 pending_done: None,
+                pending_waiting: None,
                 active_alert: false,
             };
             if lifecycle == AgentLifecycleState::Done {
@@ -155,6 +176,7 @@ impl NotificationEngine {
 
             if !tracker.session_id.is_empty() && tracker.session_id != rec.session_id {
                 tracker.pending_done = None;
+                tracker.pending_waiting = None;
                 tracker.announced_turn_stamp = None;
                 tracker.last_lifecycle = None;
                 tracker.working_seen = false;
@@ -174,6 +196,7 @@ impl NotificationEngine {
                     tracker.working_seen = true;
                     tracker.announced_turn_stamp = None;
                     tracker.pending_done = None;
+                    tracker.pending_waiting = None;
                     if tracker.active_alert && prev != Some(AgentLifecycleState::Working) {
                         tracker.active_alert = false;
                         events.push(EngineEvent::Dismiss {
@@ -186,6 +209,7 @@ impl NotificationEngine {
                     tracker.working_seen = false;
                     tracker.announced_turn_stamp = None;
                     tracker.pending_done = None;
+                    tracker.pending_waiting = None;
                     if tracker.active_alert && prev != Some(AgentLifecycleState::Idle) {
                         tracker.active_alert = false;
                         events.push(EngineEvent::Dismiss {
@@ -197,20 +221,31 @@ impl NotificationEngine {
                 AgentLifecycleState::Waiting => {
                     tracker.pending_done = None;
                     if prev != Some(AgentLifecycleState::Waiting) {
-                        tracker.active_alert = true;
-                        let id = next_notification_id(&mut self.seq, &rec.surface_id);
-                        events.push(EngineEvent::Alert {
-                            notification_id: id,
-                            surface_id: rec.surface_id.clone(),
-                            workspace_id: rec.workspace_id.clone(),
-                            session_id: rec.session_id.clone(),
-                            lifecycle,
-                            record: (*rec).clone(),
-                        });
+                        if !self.waiting_quiet_window.is_zero() {
+                            tracker.pending_waiting = Some(PendingWaiting {
+                                deadline: now + self.waiting_quiet_window,
+                                record: (*rec).clone(),
+                            });
+                        } else {
+                            tracker.pending_waiting = None;
+                            tracker.active_alert = true;
+                            let id = next_notification_id(&mut self.seq, &rec.surface_id);
+                            events.push(EngineEvent::Alert {
+                                notification_id: id,
+                                surface_id: rec.surface_id.clone(),
+                                workspace_id: rec.workspace_id.clone(),
+                                session_id: rec.session_id.clone(),
+                                lifecycle,
+                                record: (*rec).clone(),
+                            });
+                        }
+                    } else if let Some(pending) = tracker.pending_waiting.as_mut() {
+                        pending.record = (*rec).clone();
                     }
                 }
                 AgentLifecycleState::Error => {
                     tracker.pending_done = None;
+                    tracker.pending_waiting = None;
                     if prev != Some(AgentLifecycleState::Error) {
                         tracker.active_alert = true;
                         let id = next_notification_id(&mut self.seq, &rec.surface_id);
@@ -225,6 +260,7 @@ impl NotificationEngine {
                     }
                 }
                 AgentLifecycleState::Done => {
+                    tracker.pending_waiting = None;
                     let turn_stamp = rec.turn_completed_stamp();
                     let new_turn_between_polls = prev == Some(AgentLifecycleState::Done)
                         && turn_stamp.is_some()
@@ -294,6 +330,35 @@ impl NotificationEngine {
             }
             false
         });
+
+        // Fire matured Waiting quiet windows.
+        let ready_waiting: Vec<String> = self
+            .trackers
+            .iter()
+            .filter_map(|(sid, t)| {
+                t.pending_waiting
+                    .as_ref()
+                    .filter(|p| now >= p.deadline)
+                    .map(|_| sid.clone())
+            })
+            .collect();
+
+        for surface_id in ready_waiting {
+            let id = next_notification_id(&mut self.seq, &surface_id);
+            if let Some(tracker) = self.trackers.get_mut(&surface_id)
+                && let Some(pending) = tracker.pending_waiting.take()
+            {
+                tracker.active_alert = true;
+                events.push(EngineEvent::Alert {
+                    notification_id: id,
+                    surface_id,
+                    workspace_id: pending.record.workspace_id.clone(),
+                    session_id: pending.record.session_id.clone(),
+                    lifecycle: AgentLifecycleState::Waiting,
+                    record: pending.record,
+                });
+            }
+        }
 
         // Fire matured quiet windows.
         let ready_surfaces: Vec<String> = self
@@ -819,6 +884,34 @@ mod tests {
             &evs[0],
             EngineEvent::Alert { lifecycle: AgentLifecycleState::Error, .. }
         ));
+    }
+
+    #[test]
+    fn waiting_quiet_window_suppresses_transient_permission_flicker() {
+        let mut engine = NotificationEngine::default();
+        let t0 = Instant::now();
+        let rec_work = make_record("surf-1", "sess-1", "UserPromptSubmit");
+        engine.seed(&[&rec_work]);
+
+        let mut rec_wait = make_record("surf-1", "sess-1", "PermissionRequest");
+        rec_wait.tool_name = Some("Bash".to_string());
+
+        // Brief Waiting starts quiet window without alerting yet.
+        assert!(engine.step(&[&rec_wait], t0 + Duration::from_millis(100)).is_empty());
+
+        // Resuming Working within 1500ms cancels silently (no Alert, no Dismiss).
+        assert!(engine.step(&[&rec_work], t0 + Duration::from_millis(900)).is_empty());
+
+        // Sustained Waiting past 1500ms alerts once, then Working dismisses it.
+        assert!(engine.step(&[&rec_wait], t0 + Duration::from_millis(2000)).is_empty());
+        let evs = engine.step(&[&rec_wait], t0 + Duration::from_millis(3600));
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(
+            &evs[0],
+            EngineEvent::Alert { lifecycle: AgentLifecycleState::Waiting, .. }
+        ));
+        let evs = engine.step(&[&rec_work], t0 + Duration::from_millis(3800));
+        assert!(matches!(&evs[0], EngineEvent::Dismiss { surface_id, .. } if surface_id == "surf-1"));
     }
 
     #[test]
