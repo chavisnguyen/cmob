@@ -7,7 +7,7 @@ import {
 } from "../../domain/terminalState";
 import { XTERM_PADDING_PX } from "../../state/useTerminalController";
 import type { TerminalGridModes } from "./renderGridToAnsi";
-import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
+import type { TerminalHandle } from "./terminalHandle";
 
 export function useTerminalViewportGestures({
   viewportRef,
@@ -60,16 +60,16 @@ export function useTerminalViewportGestures({
 
   const measureMobileGrid = useCallback((): { cols: number; rows: number } | null => {
     const container = viewportRef.current;
-    if (!container) return null;
+    const term = termRef.current;
+    if (!container || !term) return null;
     const rect = container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const { cellWidth, cellHeight } = termRef.current?.cellMetrics() ?? {
-      cellWidth: DEFAULT_CELL_WIDTH,
-      cellHeight: DEFAULT_CELL_HEIGHT,
-    };
+    const viewportWidth = rect.width - XTERM_PADDING_PX * 2;
+    const viewportHeight = rect.height - XTERM_PADDING_PX * 2;
+    if (viewportWidth <= 0 || viewportHeight <= 0) return null;
+    const { cellWidth, cellHeight } = term.cellMetrics();
     return computeMobileGridDimensions({
-      viewportWidth: rect.width - XTERM_PADDING_PX * 2,
-      viewportHeight: rect.height - XTERM_PADDING_PX * 2,
+      viewportWidth,
+      viewportHeight,
       cellWidth,
       cellHeight,
     });
@@ -127,6 +127,7 @@ export function useTerminalViewportGestures({
     const scheduleSync = () => {
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
       resizeTimerRef.current = setTimeout(() => {
+        if (!termRef.current) return;
         if (viewportModeRef.current === "mobile") onSyncMobileViewport();
         else recomputeDesktopTransform();
       }, 90);
@@ -139,7 +140,7 @@ export function useTerminalViewportGestures({
       window.visualViewport?.removeEventListener("resize", scheduleSync);
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
     };
-  }, [viewportRef, viewportModeRef, onSyncMobileViewport, recomputeDesktopTransform]);
+  }, [viewportRef, termRef, viewportModeRef, onSyncMobileViewport, recomputeDesktopTransform]);
 
   useEffect(
     () => () => {

@@ -208,7 +208,9 @@ export function computeMobileGridDimensions({
     cellWidth <= 0 ||
     cellHeight <= 0
   ) {
-    return { cols: 45, rows: 24 };
+    throw new Error(
+      `Invalid mobile terminal dimensions: viewport=${viewportWidth}x${viewportHeight}, cell=${cellWidth}x${cellHeight}`,
+    );
   }
   const cols = Math.max(minCols, Math.floor(viewportWidth / cellWidth));
   const rows = Math.max(minRows, Math.floor(viewportHeight / cellHeight));

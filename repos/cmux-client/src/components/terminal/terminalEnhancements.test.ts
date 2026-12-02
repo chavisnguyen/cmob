@@ -50,6 +50,24 @@ describe("Terminal Viewport, Sticky Modifiers & RenderGrid Conversion", () => {
         cellHeight: 16,
       }),
     ).toEqual({ cols: 20, rows: 8 });
+
+    expect(() =>
+      computeMobileGridDimensions({
+        viewportWidth: 0,
+        viewportHeight: 400,
+        cellWidth: 8,
+        cellHeight: 16,
+      }),
+    ).toThrow(/Invalid mobile terminal dimensions/);
+
+    expect(() =>
+      computeMobileGridDimensions({
+        viewportWidth: 360,
+        viewportHeight: 400,
+        cellWidth: 0,
+        cellHeight: 16,
+      }),
+    ).toThrow(/Invalid mobile terminal dimensions/);
   });
 
   it("computes Orca desktop fit scale with near-one snapping and pan clamping", () => {

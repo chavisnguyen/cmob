@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
-import { ChevronDown, TextSelect } from "lucide-react";
+import { AlertCircle, ChevronDown, RefreshCw, TextSelect } from "lucide-react";
 import type { TerminalReplayPayload } from "../../protocol/rpc";
 import { useTerminalController } from "../../state/useTerminalController";
 import { TerminalAccessoryBar } from "./TerminalAccessoryBar";
@@ -27,6 +27,7 @@ export function RawTerminalView({
   tty,
   isDesktop = false,
 }: RawTerminalViewProps) {
+  const [engineReady, setEngineReady] = useState(false);
   const measureGridBridgeRef = useRef<() => { cols: number; rows: number } | null>(() => null);
   const applyReplayBridgeRef = useRef<(payload: TerminalReplayPayload | undefined) => void>(
     () => {},
@@ -45,6 +46,7 @@ export function RawTerminalView({
   const controller = useTerminalController({
     surfaceId,
     isDesktop,
+    engineReady,
     measureMobileGrid: measureMobileGridBridge,
     onReplayPayload: handleReplayPayloadBridge,
     onResetFingerprint: handleResetFingerprintBridge,
@@ -54,6 +56,8 @@ export function RawTerminalView({
   const {
     viewportRef,
     surfaceHostRef,
+    engineReady: instanceEngineReady,
+    engineError,
     gridDims,
     showScrollBottomPill,
     selectionHold,
@@ -92,7 +96,16 @@ export function RawTerminalView({
     applyReplayBridgeRef.current = applyReplayPayload;
     resetFpBridgeRef.current = resetLastAppliedKey;
     getAppCursorBridgeRef.current = getApplicationCursorKeysMode;
-  }, [measureMobileGrid, applyReplayPayload, resetLastAppliedKey, getApplicationCursorKeysMode]);
+    setEngineReady(instanceEngineReady);
+  }, [
+    measureMobileGrid,
+    applyReplayPayload,
+    resetLastAppliedKey,
+    getApplicationCursorKeysMode,
+    instanceEngineReady,
+  ]);
+
+  const terminalError = engineError ?? controller.error;
 
   const handleToggleMode = async () => {
     resetDesktopZoom();
@@ -176,6 +189,30 @@ export function RawTerminalView({
               : `inline-block min-w-full min-h-full ${IS_WTERM ? "cmux-wterm-host" : "cmux-xterm-host"}`
           }
         />
+
+        {terminalError && (
+          <div
+            role="alert"
+            onTouchStart={(event) => event.stopPropagation()}
+            onTouchEnd={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            className="absolute top-2 left-3 right-3 z-20 flex items-center justify-between gap-2 rounded-lg bg-surface/95 border border-status-err/50 px-3 py-2 text-[12px] font-sans text-fg shadow-lg"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0 text-status-err" />
+              <span className="truncate">{terminalError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void controller.handleManualRefresh()}
+              className="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-[11.5px] font-medium bg-raised hover:bg-line-strong text-fg"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {controller.pasteNotice && (
           <div className="absolute top-2 right-3 px-2 py-0.5 rounded bg-surface border border-line-strong text-fg text-[11px] font-sans font-medium shadow">

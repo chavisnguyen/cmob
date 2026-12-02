@@ -24,6 +24,7 @@ export interface TerminalKeyActionItem {
 export interface UseTerminalControllerOptions {
   surfaceId: string;
   isDesktop: boolean;
+  engineReady: boolean;
   measureMobileGrid: () => { cols: number; rows: number } | null;
   onReplayPayload: (payload: TerminalReplayPayload | undefined) => void;
   onResetFingerprint: () => void;
@@ -33,6 +34,7 @@ export interface UseTerminalControllerOptions {
 export function useTerminalController({
   surfaceId,
   isDesktop,
+  engineReady,
   measureMobileGrid,
   onReplayPayload,
   onResetFingerprint,
@@ -83,13 +85,15 @@ export function useTerminalController({
 
   const getViewportMode = useCallback(() => viewportModeRef.current, []);
 
-  const { subscribed, isMountedRef, syncViewportToGateway, fetchReplay } = useTerminalSubscription({
-    connState,
-    surfaceId,
-    getViewportMode,
-    measureMobileGrid,
-    onReplayPayload,
-  });
+  const { subscribed, error, setError, isMountedRef, syncViewportToGateway, fetchReplay } =
+    useTerminalSubscription({
+      connState,
+      surfaceId,
+      engineReady,
+      getViewportMode,
+      measureMobileGrid,
+      onReplayPayload,
+    });
 
   const sendTerminalBytes = useCallback(
     async (bytes: string) => {
@@ -101,20 +105,24 @@ export function useTerminalController({
           kind: "text",
         });
       } catch (err) {
-        console.warn("Failed to send terminal input:", err);
+        setError(err instanceof Error ? err.message : "Failed to send terminal input");
       }
     },
-    [surfaceId],
+    [surfaceId, setError],
   );
 
   const sendTerminalPaste = useCallback(
     async (text: string) => {
       if (!surfaceId || !text) return;
-      await wsClient.call(RPC_METHODS.TERMINAL_PASTE, { surface_id: surfaceId, text });
-      setPasteNotice("Pasted");
-      setTimeout(() => setPasteNotice(null), 1200);
+      try {
+        await wsClient.call(RPC_METHODS.TERMINAL_PASTE, { surface_id: surfaceId, text });
+        setPasteNotice("Pasted");
+        setTimeout(() => setPasteNotice(null), 1200);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to paste into terminal");
+      }
     },
-    [surfaceId],
+    [surfaceId, setError],
   );
 
   const sendTerminalScroll = useCallback(
@@ -128,10 +136,10 @@ export function useTerminalController({
           row: 0,
         });
       } catch (err) {
-        console.warn("Failed to scroll terminal:", err);
+        setError(err instanceof Error ? err.message : "Failed to scroll terminal");
       }
     },
-    [surfaceId],
+    [surfaceId, setError],
   );
 
   const handleToggleViewportMode = useCallback(async () => {
@@ -146,9 +154,10 @@ export function useTerminalController({
   const handleManualRefresh = useCallback(async () => {
     setIsRefreshing(true);
     onResetFingerprint();
+    await syncViewportToGateway(viewportModeRef.current, true);
     await fetchReplay();
     setTimeout(() => setIsRefreshing(false), 250);
-  }, [onResetFingerprint, fetchReplay]);
+  }, [onResetFingerprint, syncViewportToGateway, fetchReplay]);
 
   const handleCtrlTap = useCallback(() => {
     const now = Date.now();
@@ -197,6 +206,8 @@ export function useTerminalController({
     setShowKeyBar,
     connState,
     subscribed,
+    error,
+    setError,
     isRefreshing,
     activeKey,
     ctrlLatch,

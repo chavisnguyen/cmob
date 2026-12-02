@@ -11,7 +11,7 @@ import {
 } from "../../domain/terminalState";
 import type { RenderGridData, TerminalReplayPayload } from "../../protocol/rpc";
 import { convertRenderGridToAnsi, type TerminalGridModes } from "./renderGridToAnsi";
-import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
+import type { TerminalHandle } from "./terminalHandle";
 import { useTerminalViewportGestures } from "./useTerminalViewportGestures";
 
 interface XtermWithCore {
@@ -24,11 +24,16 @@ export function readXtermCellMetrics(term: XtermTerminal | null): {
   cellWidth: number;
   cellHeight: number;
 } {
-  if (!term) return { cellWidth: DEFAULT_CELL_WIDTH, cellHeight: DEFAULT_CELL_HEIGHT };
+  if (!term) {
+    throw new Error("xterm instance is not mounted");
+  }
   const cell = (term as unknown as XtermWithCore)._core?._renderService?.dimensions?.css?.cell;
+  if (!cell?.width || cell.width <= 0 || !cell?.height || cell.height <= 0) {
+    throw new Error("Failed to measure xterm cell metrics");
+  }
   return {
-    cellWidth: cell?.width && cell.width > 0 ? cell.width : DEFAULT_CELL_WIDTH,
-    cellHeight: cell?.height && cell.height > 0 ? cell.height : DEFAULT_CELL_HEIGHT,
+    cellWidth: cell.width,
+    cellHeight: cell.height,
   };
 }
 
@@ -77,6 +82,8 @@ export function useXtermInstance({
 }) {
   const [gridDims, setGridDims] = useState<{ cols: number; rows: number }>({ cols: 80, rows: 24 });
   const [showScrollBottomPill, setShowScrollBottomPill] = useState(false);
+  const [engineReady, setEngineReady] = useState(false);
+  const [engineError, setEngineError] = useState<string | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const surfaceHostRef = useRef<HTMLDivElement | null>(null);
@@ -175,24 +182,34 @@ export function useXtermInstance({
     lastAppliedKeyRef.current = "";
     shouldAutoScrollRef.current = true;
     wheelAccPxRef.current = 0;
+    setEngineReady(false);
+    setEngineError(null);
     setShowScrollBottomPill(false);
 
-    const term = new XtermTerminal({
-      allowProposedApi: true,
-      fontFamily: TERMINAL_FONT_FAMILY,
-      fontSize: FIXED_FONT_SIZE,
-      lineHeight: 1.25,
-      scrollback: 500,
-      cursorBlink: true,
-      convertEol: false,
-      disableStdin: false,
-      theme: { background: "#141413", foreground: "#ededeb", cursor: "#ededeb" },
-    });
+    let term: XtermTerminal;
+    try {
+      term = new XtermTerminal({
+        allowProposedApi: true,
+        fontFamily: TERMINAL_FONT_FAMILY,
+        fontSize: FIXED_FONT_SIZE,
+        lineHeight: 1.25,
+        scrollback: 500,
+        cursorBlink: true,
+        convertEol: false,
+        disableStdin: false,
+        theme: { background: "#141413", foreground: "#ededeb", cursor: "#ededeb" },
+      });
 
-    const unicodeAddon = new Unicode11Addon();
-    term.loadAddon(unicodeAddon);
-    term.unicode.activeVersion = "11";
-    term.open(host);
+      const unicodeAddon = new Unicode11Addon();
+      term.loadAddon(unicodeAddon);
+      term.unicode.activeVersion = "11";
+      term.open(host);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("xterm failed to start:", error);
+      setEngineError(`Failed to start terminal engine: ${message}`);
+      return;
+    }
 
     let disposed = false;
     let webglAddon: { dispose: () => void } | null = null;
@@ -257,10 +274,12 @@ export function useXtermInstance({
 
     termRef.current = term;
     handleRef.current = xtermHandle(term);
+    setEngineReady(true);
     requestAnimationFrame(() => recomputeDesktopTransform());
 
     return () => {
       disposed = true;
+      setEngineReady(false);
       host.removeEventListener("paste", onPaste, { capture: true });
       dataDisposable.dispose();
       scrollDisposable.dispose();
@@ -313,6 +332,8 @@ export function useXtermInstance({
   return {
     viewportRef,
     surfaceHostRef,
+    engineReady,
+    engineError,
     gridDims,
     showScrollBottomPill,
     selectionHold: false,

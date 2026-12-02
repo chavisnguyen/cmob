@@ -405,4 +405,5 @@ export interface TerminalReplayPayload {
   mode?: "mobile" | "desktop" | (string & {});
   size_state?: TerminalSizeState;
   render_grid?: RenderGridData;
+  error?: string;
 }

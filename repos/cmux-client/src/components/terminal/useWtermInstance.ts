@@ -10,7 +10,7 @@ import {
 } from "../../domain/terminalState";
 import type { RenderGridData, TerminalReplayPayload } from "../../protocol/rpc";
 import { convertRenderGridToAnsi, type TerminalGridModes } from "./renderGridToAnsi";
-import { DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, type TerminalHandle } from "./terminalHandle";
+import type { TerminalHandle } from "./terminalHandle";
 import { useTerminalViewportGestures } from "./useTerminalViewportGestures";
 
 const FIXED_FONT_SIZE = 12;
@@ -77,12 +77,22 @@ function measureCell(el: HTMLElement): { cellWidth: number; cellHeight: number }
   el.appendChild(probe);
   const width = probe.getBoundingClientRect().width / 20;
   probe.remove();
-  const row = el.querySelector<HTMLElement>(".term-row");
-  const height = row?.getBoundingClientRect().height ?? FIXED_FONT_SIZE * LINE_HEIGHT;
-  return {
-    cellWidth: width > 0 ? width : DEFAULT_CELL_WIDTH,
-    cellHeight: height > 0 ? height : DEFAULT_CELL_HEIGHT,
-  };
+
+  let height = el.querySelector<HTMLElement>(".term-row")?.getBoundingClientRect().height ?? 0;
+  if (height <= 0) {
+    const rowProbe = document.createElement("div");
+    rowProbe.className = "term-row";
+    rowProbe.style.cssText =
+      "position:absolute;visibility:hidden;pointer-events:none;left:-9999px;top:0";
+    rowProbe.textContent = "W";
+    el.appendChild(rowProbe);
+    height = rowProbe.getBoundingClientRect().height;
+    rowProbe.remove();
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error(`Failed to measure wterm cell metrics (${width}x${height})`);
+  }
+  return { cellWidth: width, cellHeight: height };
 }
 
 /**
@@ -116,6 +126,8 @@ export function useWtermInstance({
   const [gridDims, setGridDims] = useState<{ cols: number; rows: number }>({ cols: 80, rows: 24 });
   const [showScrollBottomPill, setShowScrollBottomPill] = useState(false);
   const [selectionHold, setSelectionHold] = useState(false);
+  const [engineReady, setEngineReady] = useState(false);
+  const [engineError, setEngineError] = useState<string | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const surfaceHostRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +226,8 @@ export function useWtermInstance({
     wheelAccPxRef.current = 0;
     holdRef.current = false;
     cellCacheRef.current = null;
+    setEngineReady(false);
+    setEngineError(null);
     setSelectionHold(false);
     setShowScrollBottomPill(false);
 
@@ -263,10 +277,12 @@ export function useWtermInstance({
         },
       });
       await instance.init();
+      await document.fonts?.ready;
       if (disposed) {
         instance.destroy();
         return;
       }
+      cellCacheRef.current = measureCell(instance.element);
       term = instance;
 
       const handle: TerminalHandle = {
@@ -275,9 +291,10 @@ export function useWtermInstance({
         },
         focus: () => instance.element.focus({ preventScroll: true }),
         scrollLines: (lines) => {
+          const metrics = cellCacheRef.current ?? measureCell(instance.element);
           scrollElementTo(
             instance.element,
-            instance.element.scrollTop + lines * (cellCacheRef.current?.cellHeight ?? 15),
+            instance.element.scrollTop + lines * metrics.cellHeight,
           );
         },
         // Not cached: the font can finish loading after the first measurement.
@@ -293,6 +310,7 @@ export function useWtermInstance({
       };
       handleRef.current = handle;
       termRef.current = instance;
+      setEngineReady(true);
 
       const onScroll = () => {
         if (modesRef.current.altScreen) {
@@ -337,24 +355,28 @@ export function useWtermInstance({
       const pending = pendingPayloadRef.current;
       pendingPayloadRef.current = undefined;
       if (pending) applyRef.current(pending);
-      // The PTY size sent before wterm existed used default cell metrics; measure again now and
-      // once fonts are in, so the Mac terminal is resized to exactly fill this screen.
       const resync = () => {
         if (disposed) return;
         lockElementHeight(instance.element, instance.rows);
         syncViewportRef.current();
         recomputeDesktopTransform();
       };
-      requestAnimationFrame(resync);
-      void document.fonts?.ready.then(resync);
+      if (document.fonts?.addEventListener) {
+        document.fonts.addEventListener("loadingdone", resync);
+        cleanups.push(() => document.fonts?.removeEventListener("loadingdone", resync));
+      }
     })().catch((error: unknown) => {
-      console.warn("wterm failed to start:", error);
-      // Engine failed to load: leave the pane empty rather than crash the view.
+      if (disposed) return;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("wterm failed to start:", error);
+      setEngineReady(false);
+      setEngineError(`Failed to start terminal engine: ${message}`);
     });
 
     return () => {
       disposed = true;
       for (const cleanup of cleanups) cleanup();
+      setEngineReady(false);
       termRef.current = null;
       handleRef.current = null;
       term?.destroy();
@@ -426,6 +448,8 @@ export function useWtermInstance({
   return {
     viewportRef,
     surfaceHostRef,
+    engineReady,
+    engineError,
     gridDims,
     showScrollBottomPill,
     selectionHold,
