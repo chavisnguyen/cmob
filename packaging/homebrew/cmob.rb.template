@@ -12,18 +12,12 @@ class Cmob < Formula
     strategy :github_latest
   end
 
-  on_macos do
-    depends_on arch: :arm64
-    on_arm do
-      url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-arm64"
-      sha256 "{{SHA_ARM}}"
-    end
-    # Intel macOS builds disabled to speed up releases (Apple Silicon arm64 only):
-    # on_intel do
-    #   url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-x64"
-    #   sha256 "{{SHA_X64}}"
-    # end
-  end
+  # Apple Silicon only. url is top-level (not in on_macos/on_arm) so brew can load
+  # the formula for every platform tag; depends_on blocks unsupported installs.
+  depends_on :macos
+  depends_on arch: :arm64
+  url "https://github.com/{{REPO}}/releases/download/v{{VERSION}}/cmob-macos-arm64"
+  sha256 "{{SHA_ARM}}"
 
   def install
     # asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
