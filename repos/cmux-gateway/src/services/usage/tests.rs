@@ -159,3 +159,25 @@ async fn rate_limit_preserves_last_ok_and_enforces_cooldown() {
     assert_eq!(third.providers[0].session.as_ref().unwrap().used_percent, 42);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn prefers_unexpired_claude_oauth_token_over_expired_file_token() {
+    let now = 1_796_000_000_000u64;
+    let expired = claude::extract_claude_oauth_token(
+        r#"{"claudeAiOauth":{"accessToken":"tok-old","expiresAt":1787826638327}}"#,
+        now,
+    )
+    .unwrap();
+    let fresh = claude::extract_claude_oauth_token(
+        r#"{"claudeAiOauth":{"accessToken":"tok-new","expiresAt":1796331827516}}"#,
+        now,
+    )
+    .unwrap();
+    assert!(!expired.1);
+    assert!(fresh.1);
+    assert_eq!(
+        claude::pick_best_claude_token(vec![expired, fresh]).as_deref(),
+        Some("tok-new")
+    );
+}
+

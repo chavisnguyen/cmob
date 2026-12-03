@@ -31,17 +31,21 @@ impl UsageProvider for ClaudeUsageProvider {
 }
 
 async fn read_claude_oauth_token() -> Option<String> {
-    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|h| h.join(".claude")));
-    if let Some(dir) = config_dir {
+    let now = now_ms();
+    let explicit_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    if let Some(dir) = explicit_dir {
         let creds_path = dir.join(".credentials.json");
         if let Ok(raw) = tokio::fs::read_to_string(creds_path).await
-            && let Some(tok) = extract_claude_oauth_token(&raw)
+            && let Some((tok, _)) = extract_claude_oauth_token(&raw, now)
         {
             return Some(tok);
         }
+        return None;
     }
+
+    // Match Orca (`claude-oauth-credentials.ts:104-120`): on macOS, Keychain holds the active
+    // Claude Code login, while an older `~/.claude/.credentials.json` may remain on disk.
+    let mut candidates: Vec<(String, bool)> = Vec::new();
 
     #[cfg(target_os = "macos")]
     {
@@ -52,22 +56,45 @@ async fn read_claude_oauth_token() -> Option<String> {
             && out.status.success()
         {
             let raw = String::from_utf8_lossy(&out.stdout);
-            if let Some(tok) = extract_claude_oauth_token(raw.trim()) {
-                return Some(tok);
+            if let Some(parsed) = extract_claude_oauth_token(raw.trim(), now) {
+                candidates.push(parsed);
             }
         }
     }
 
-    None
+    if let Some(dir) = home_dir().map(|h| h.join(".claude")) {
+        let creds_path = dir.join(".credentials.json");
+        if let Ok(raw) = tokio::fs::read_to_string(creds_path).await
+            && let Some(parsed) = extract_claude_oauth_token(&raw, now)
+        {
+            candidates.push(parsed);
+        }
+    }
+
+    pick_best_claude_token(candidates)
 }
 
-fn extract_claude_oauth_token(raw: &str) -> Option<String> {
+pub(super) fn pick_best_claude_token(candidates: Vec<(String, bool)>) -> Option<String> {
+    if let Some((tok, _)) = candidates.iter().find(|(_, valid)| *valid) {
+        return Some(tok.clone());
+    }
+    candidates.into_iter().next().map(|(tok, _)| tok)
+}
+
+pub(super) fn extract_claude_oauth_token(raw: &str, now: u64) -> Option<(String, bool)> {
     let v: Value = serde_json::from_str(raw).ok()?;
-    v.pointer("/claudeAiOauth/accessToken")
+    let oauth = v.get("claudeAiOauth")?;
+    let token = oauth
+        .get("accessToken")
         .and_then(|t| t.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let not_expired = oauth
+        .get("expiresAt")
+        .and_then(parse_reset_timestamp)
+        .is_none_or(|exp| exp > now);
+    Some((token, not_expired))
 }
 
 async fn fetch_claude_usage() -> UsageFetchResult {
