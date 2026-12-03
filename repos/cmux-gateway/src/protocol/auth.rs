@@ -119,6 +119,8 @@ pub struct AuthOk {
     pub session_id: String,
     #[serde(default = "default_server_version")]
     pub server_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_version: Option<String>,
     #[serde(default = "default_capabilities")]
     pub capabilities: Vec<String>,
     #[serde(flatten)]
@@ -131,6 +133,7 @@ impl AuthOk {
             r#type: default_auth_ok_type(),
             session_id: session_id.into(),
             server_version: default_server_version(),
+            gateway_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             capabilities: default_capabilities(),
             extra: Map::new(),
         }

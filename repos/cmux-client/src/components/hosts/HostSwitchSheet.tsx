@@ -3,6 +3,7 @@ import { Laptop, Monitor, Plus, Server, Settings2, X, type LucideIcon } from "lu
 import { classifyHostType, type HostMachineType, type SavedHost } from "../../hosts/hostStore";
 import type { ConnectionState } from "../../transport/wsClient";
 import { Pressable } from "../common/Pressable";
+import { HostVersionBadge } from "./HostVersionBadge";
 
 const GLYPHS: Record<HostMachineType, LucideIcon> = {
   laptop: Laptop,
@@ -84,7 +85,10 @@ export function HostSwitchSheet({
               >
                 <Icon className="w-4 h-4 text-muted shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium text-fg truncate">{host.name}</div>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[13.5px] font-medium text-fg truncate">{host.name}</span>
+                    <HostVersionBadge version={host.gatewayVersion} />
+                  </div>
                   <div className="text-[11.5px] text-dim font-mono truncate">{host.endpoint}</div>
                 </div>
                 {active && (

@@ -386,7 +386,9 @@ export class GatewayWsClient {
         this.fallbackTokens = [];
         this.bootstrap.onAuthOk(raw.capabilities);
         persistStoredToken(this.token);
-        recordAuthenticatedHost(this.getEndpoint(), this.token, this.hostNameHint);
+        const gatewayVersion =
+          typeof raw.gateway_version === "string" ? raw.gateway_version : undefined;
+        recordAuthenticatedHost(this.getEndpoint(), this.token, this.hostNameHint, gatewayVersion);
         return this.setState("connected");
       }
       if (raw.type === "auth_error") {

@@ -66,6 +66,11 @@ export function AppTopHeader({
         <button
           type="button"
           onClick={onOpenHostSheet}
+          title={
+            activeHost
+              ? `${activeHost.name}${activeHost.gatewayVersion ? ` · cmob v${activeHost.gatewayVersion.replace(/^v/i, "")}` : ""}`
+              : "Switch computer"
+          }
           aria-label={`Switch computer (${connState})`}
           className="inline-flex items-center gap-1.5 min-w-0 max-w-[180px] px-1.5 py-0.5 rounded-[5px] hover:bg-raised text-[12px] font-medium text-fg-soft hover:text-fg transition-colors"
         >

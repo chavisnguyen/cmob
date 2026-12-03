@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { relativeTime } from "../components/hosts/deviceUtils";
+import { HostVersionBadge } from "../components/hosts/HostVersionBadge";
 import { NotificationPrefs } from "../components/hosts/NotificationPrefs";
 import { RenameHostModal } from "../components/hosts/RenameHostModal";
 import { classifyHostType, type HostMachineType, type SavedHost } from "../hosts/hostStore";
@@ -207,6 +208,7 @@ export function DeviceListView({
                           <span className="text-[13.5px] font-medium text-fg truncate">
                             {host.name}
                           </span>
+                          <HostVersionBadge version={host.gatewayVersion} />
                           {isActive && (
                             <span
                               className={`inline-flex items-center gap-1 text-[11px] font-medium capitalize shrink-0 ${

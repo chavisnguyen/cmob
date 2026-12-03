@@ -187,6 +187,7 @@ export function recordAuthenticatedHost(
   endpoint: string,
   token: string,
   hostNameHint: string | null,
+  gatewayVersion?: string | null,
 ): void {
   if (typeof window === "undefined" || !token || !endpoint) return;
   try {
@@ -195,6 +196,7 @@ export function recordAuthenticatedHost(
       endpoint,
       token,
       name: existing?.name || hostNameHint || undefined,
+      gatewayVersion: gatewayVersion ?? undefined,
     });
     if (!getActiveHostId(localStorage) || getActiveHostId(localStorage) !== endpoint) {
       setActiveHostId(localStorage, endpoint);

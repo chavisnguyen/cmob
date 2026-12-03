@@ -14,6 +14,8 @@ export interface SavedHost {
   name: string;
   endpoint: string;
   token: string;
+  /** Last reported `cmob` gateway binary version (from `auth_ok.gateway_version`). */
+  gatewayVersion?: string;
 }
 
 export type HostMachineType = "laptop" | "desktop" | "server";
@@ -108,7 +110,8 @@ function isHost(v: unknown): v is SavedHost {
     typeof h.id === "string" &&
     typeof h.name === "string" &&
     typeof h.endpoint === "string" &&
-    typeof h.token === "string"
+    typeof h.token === "string" &&
+    (h.gatewayVersion === undefined || typeof h.gatewayVersion === "string")
   );
 }
 
@@ -153,7 +156,7 @@ export function hostNameFromEndpoint(endpoint: string): string {
 /** Inserts or updates (by endpoint) a host. An empty token never overwrites a stored one. */
 export function upsertHost(
   storage: StorageLike,
-  input: { endpoint: string; token: string; name?: string },
+  input: { endpoint: string; token: string; name?: string; gatewayVersion?: string },
 ): SavedHost[] {
   if (!input.endpoint || typeof input.endpoint !== "string") {
     return loadHosts(storage);
@@ -161,15 +164,18 @@ export function upsertHost(
   const hosts = loadHosts(storage);
   const existing = hosts.find((h) => h.id === input.endpoint);
   const cleanName = input.name ? sanitizeHostName(input.name) : undefined;
+  const cleanVersion = input.gatewayVersion?.trim() || undefined;
   if (existing) {
     if (input.token) existing.token = input.token;
     if (cleanName) existing.name = cleanName;
+    if (cleanVersion) existing.gatewayVersion = cleanVersion;
   } else {
     hosts.push({
       id: input.endpoint,
       name: cleanName || hostNameFromEndpoint(input.endpoint),
       endpoint: input.endpoint,
       token: input.token,
+      ...(cleanVersion ? { gatewayVersion: cleanVersion } : {}),
     });
   }
   saveHosts(storage, hosts);

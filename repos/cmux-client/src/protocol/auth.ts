@@ -35,6 +35,7 @@ export interface AuthOk {
   type: "auth_ok";
   session_id: string;
   server_version: string;
+  gateway_version?: string;
   capabilities: string[];
   [key: string]: unknown;
 }
