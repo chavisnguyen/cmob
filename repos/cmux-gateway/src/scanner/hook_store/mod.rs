@@ -452,6 +452,8 @@ pub struct HookStoreIndex {
     pub sessions_by_id: HashMap<String, HookSessionRecord>,
     pub sessions_by_surface: HashMap<String, Vec<HookSessionRecord>>,
     pub sessions_by_workspace: HashMap<String, Vec<HookSessionRecord>>,
+    /// Authoritative `surfaceId -> sessionId` mapping from `codex-turn-ledger.json` (`surfaceOwners`).
+    pub surface_owners: HashMap<String, String>,
 }
 
 impl HookStoreIndex {
@@ -504,6 +506,10 @@ impl HookStoreIndex {
             if let Some((em, el)) = file_mtime_and_len(&events_path) {
                 s.push((events_path, em, el));
             }
+            let ledger_path = dir.join("codex-turn-ledger.json");
+            if let Some((lm, ll)) = file_mtime_and_len(&ledger_path) {
+                s.push((ledger_path, lm, ll));
+            }
             s
         };
         if let Ok(cache) = HOOK_DIR_CACHE.lock() {
@@ -517,6 +523,7 @@ impl HookStoreIndex {
         for (path, agent_kind, _, _) in &files {
             index.load_file(path, agent_kind);
         }
+        index.load_codex_turn_ledger(&dir.join("codex-turn-ledger.json"));
         index.reconcile_codex_clear_from_events(&dir.join("events.jsonl"));
 
         if let Ok(mut cache) = HOOK_DIR_CACHE.lock() {
@@ -527,6 +534,27 @@ impl HookStoreIndex {
         }
 
         index
+    }
+
+    /// Load `surfaceOwners` from `codex-turn-ledger.json` so multi-session Codex surfaces
+    /// resolve to the authoritative owner session instead of a stale swept `SessionStart` record.
+    pub fn load_codex_turn_ledger(&mut self, path: &Path) {
+        #[derive(Deserialize)]
+        struct LedgerFile {
+            #[serde(rename = "surfaceOwners", default)]
+            surface_owners: HashMap<String, String>,
+        }
+        let Ok(content) = fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(ledger) = serde_json::from_str::<LedgerFile>(&content) else {
+            return;
+        };
+        for (surface_id, session_id) in ledger.surface_owners {
+            if !surface_id.is_empty() && !session_id.is_empty() {
+                self.surface_owners.insert(surface_id, session_id);
+            }
+        }
     }
 
     /// Load a single hook sessions file and merge into the index
@@ -713,12 +741,18 @@ impl HookStoreIndex {
                 .partial_cmp(&b_time)
                 .unwrap_or(std::cmp::Ordering::Equal)
         };
-        let mut current = list
-            .iter()
-            .filter(|r| !r.is_subagent_session())
-            .filter(kind_matches)
-            .max_by(by_latest)
-            .or_else(|| list.iter().filter(kind_matches).max_by(by_latest))?;
+        let mut current = self
+            .surface_owners
+            .get(surface_id)
+            .and_then(|owner_id| self.sessions_by_id.get(owner_id))
+            .filter(|r| r.surface_id == surface_id && !r.is_subagent_session() && kind_matches(r))
+            .or_else(|| {
+                list.iter()
+                    .filter(|r| !r.is_subagent_session())
+                    .filter(kind_matches)
+                    .max_by(by_latest)
+                    .or_else(|| list.iter().filter(kind_matches).max_by(by_latest))
+            })?;
         for _ in 0..8 {
             match current
                 .parent_session_id()

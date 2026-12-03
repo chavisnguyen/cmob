@@ -587,3 +587,52 @@
 
         let _ = fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn codex_turn_ledger_surface_owner_overrides_newer_stale_session_start() {
+        let dir = std::env::temp_dir().join(format!("cmux_ledger_owner_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let now = unix_now();
+        fs::write(
+            dir.join("codex-hook-sessions.json"),
+            format!(
+                r#"{{
+                    "sessions": {{
+                        "stale-session": {{
+                            "sessionId": "stale-session",
+                            "surfaceId": "surf-1",
+                            "workspaceId": "ws-1",
+                            "agentLifecycle": "unknown",
+                            "hookEventName": "SessionStart",
+                            "updatedAt": {}
+                        }},
+                        "real-session": {{
+                            "sessionId": "real-session",
+                            "surfaceId": "surf-1",
+                            "workspaceId": "ws-1",
+                            "agentLifecycle": "idle",
+                            "hookEventName": "Stop",
+                            "updatedAt": {}
+                        }}
+                    }}
+                }}"#,
+                now + 0.02,
+                now
+            ),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.join("codex-turn-ledger.json"),
+            r#"{"surfaceOwners": {"surf-1": "real-session"}}"#,
+        )
+        .unwrap();
+
+        let idx = HookStoreIndex::scan_dir(&dir);
+        let active = idx.get_active_session_for_surface("surf-1").expect("active session");
+        assert_eq!(active.session_id, "real-session");
+
+        let _ = fs::remove_dir_all(dir);
+    }
