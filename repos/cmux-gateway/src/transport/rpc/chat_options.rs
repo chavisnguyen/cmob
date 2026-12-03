@@ -211,7 +211,7 @@ async fn handle_fork(req: &JsonRpcRequest, state: &AppState) -> JsonRpcResponse 
             JsonRpcError::invalid_params("workspace_id, session_id and agent_kind are required"),
         );
     };
-    let Some(command) = crate::cmux::agents::fork_command(kind, session) else {
+    let Some(command) = crate::domain::agents::fork_command(kind, session) else {
         return JsonRpcResponse::error(
             Some(req.id.clone()),
             JsonRpcError::invalid_params("This agent cannot fork conversations from here"),

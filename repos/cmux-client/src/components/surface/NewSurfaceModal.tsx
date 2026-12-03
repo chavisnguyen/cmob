@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Loader2, Plus, Terminal, X } from "lucide-react";
-import { RPC_METHODS } from "../../protocol/rpc";
-import { wsClient } from "../../transport/wsClient";
+import { fetchAgentOptions } from "../../state/gatewayActions";
 import {
   effortAfterModelChange,
   effortsFor,
@@ -103,8 +102,7 @@ export function NewSurfaceModal({
     setEffort(null);
     if (!isOpen || !optionKind) return;
     let cancelled = false;
-    wsClient
-      .call<AgentOptionsInfo>(RPC_METHODS.AGENT_OPTIONS, { agent_kind: optionKind })
+    fetchAgentOptions(optionKind)
       .then((r) => !cancelled && setOptionsInfo(r))
       .catch(() => undefined);
     return () => {

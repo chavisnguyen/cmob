@@ -3,7 +3,7 @@ import { FolderGit2, Gauge, Plus, QrCode, Server } from "lucide-react";
 import { surfaceIdentity, type MainTab } from "../../domain/workspaceTree";
 import type { SavedHost } from "../../hosts/hostStore";
 import type { SurfaceNode, UsageSnapshot, WorkspaceNode } from "../../protocol/rpc";
-import { wsClient, type ConnectionState } from "../../transport/wsClient";
+import { reconnectGateway, type ConnectionState } from "../../state/gatewayActions";
 import { SurfaceDetailView } from "../../views/SurfaceDetailView";
 import { WorkspaceListView } from "../../views/WorkspaceListView";
 import { UnreadCountBadge } from "../common/UnreadCountBadge";
@@ -220,7 +220,7 @@ export function DesktopWorkspaceShell({
             <span className="leading-tight">{errorMessage}</span>
             <button
               type="button"
-              onClick={() => wsClient.connect()}
+              onClick={() => reconnectGateway()}
               className="px-2 py-0.5 rounded bg-status-err/15 hover:bg-status-err/25 text-fg text-[11px] font-medium shrink-0"
             >
               Retry

@@ -85,6 +85,42 @@ static CODEX_CHILD_PATH_CACHE: LazyLock<Mutex<HashMap<(PathBuf, String), PathBuf
 static CODEX_CHILD_TAIL_CACHE: LazyLock<Mutex<HashMap<PathBuf, ChildTailCacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// `~/.codex/sessions/<Y>/<M>/<D>/rollout-<timestamp>-<thread id>.jsonl` for a thread id.
+pub fn find_codex_rollout(thread_id: &str, near: &Path) -> Option<PathBuf> {
+    let suffix = format!("-{thread_id}.jsonl");
+    let matches_in = |dir: &Path| -> Option<PathBuf> {
+        std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&suffix))
+        })
+    };
+    // Parent and child are normally created on the same day.
+    if let Some(found) = near.parent().and_then(matches_in) {
+        return Some(found);
+    }
+    // Otherwise walk the date tree, newest first.
+    let root = near.ancestors().find(|a| a.file_name().and_then(|n| n.to_str()) == Some("sessions"))?;
+    let sorted_dirs = |dir: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default();
+        v.sort();
+        v.reverse();
+        v
+    };
+    for y in sorted_dirs(root) {
+        for m in sorted_dirs(&y) {
+            for d in sorted_dirs(&m) {
+                if let Some(found) = matches_in(&d) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn resolve_cached_child_path(parent: &Path, agent_id: &str) -> Option<PathBuf> {
     let parent_dir = parent.parent().unwrap_or(parent).to_path_buf();
     let key = (parent_dir, agent_id.to_string());
@@ -94,7 +130,7 @@ fn resolve_cached_child_path(parent: &Path, agent_id: &str) -> Option<PathBuf> {
     {
         return Some(hit.clone());
     }
-    let found = crate::scanner::hook_store::find_codex_rollout(agent_id, parent)?;
+    let found = find_codex_rollout(agent_id, parent)?;
     if let Ok(mut cache) = CODEX_CHILD_PATH_CACHE.lock() {
         if cache.len() >= MAX_CHILD_CACHE {
             cache.clear();

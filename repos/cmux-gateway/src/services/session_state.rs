@@ -66,7 +66,7 @@ impl SessionStateService {
         if raw_kind == "agent" {
             return true;
         }
-        let canonical = crate::cmux::agents::spec_for(raw_kind)
+        let canonical = crate::domain::agents::spec_for(raw_kind)
             .map(|s| s.kind)
             .unwrap_or(raw_kind);
         live_kinds.contains(canonical)
@@ -135,7 +135,7 @@ impl SessionStateService {
                     lifecycle = AgentLifecycleState::Idle;
                 }
 
-                let canonical_kind = crate::cmux::agents::spec_for(rec.resolved_agent_kind())
+                let canonical_kind = crate::domain::agents::spec_for(rec.resolved_agent_kind())
                     .map(|s| s.kind)
                     .unwrap_or_else(|| rec.resolved_agent_kind())
                     .to_string();

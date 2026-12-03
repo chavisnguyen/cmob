@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   GitBranch,
@@ -12,42 +11,20 @@ import {
   WrapText,
   X,
 } from "lucide-react";
-import { RPC_METHODS, type FileReadResult } from "../../protocol/rpc";
-import { wsClient } from "../../transport/wsClient";
+import type { FileReadResult, GitDiffResult, GitFile, GitStatus } from "../../protocol/rpc";
+import {
+  fetchGitDiff,
+  fetchGitStatus,
+  mutateGitFile,
+  readWorkspaceCodeFile,
+  type GitWriteOp,
+} from "../../state/gatewayActions";
 import { CodeFileBody } from "../files/CodeFileBody";
-import { classifyDiffLine, diffStat, statusLabel, type DiffLineKind } from "./diffLines";
-
-interface GitFile {
-  path: string;
-  index: string;
-  worktree: string;
-  orig_path?: string;
-}
-interface GitStatus {
-  branch?: string;
-  upstream?: string;
-  ahead: number;
-  behind: number;
-  files: GitFile[];
-}
-interface DiffResult {
-  diff: string;
-  truncated: boolean;
-}
+import { diffStat, statusLabel } from "./diffLines";
+import { VirtualizedChangesDiff } from "./VirtualizedChangesDiff";
 
 type StatusFilter = "all" | "staged" | "unstaged";
 type DetailTab = "diff" | "file";
-type GitWriteOp = "stage" | "unstage" | "discard";
-
-const LINE_CLASS: Record<DiffLineKind, string> = {
-  add: "bg-status-ok/10 text-status-ok",
-  del: "bg-status-err/10 text-status-err",
-  hunk: "text-muted bg-sidebar",
-  meta: "text-dim",
-  context: "text-fg-soft",
-};
-
-const DIFF_LINE_HEIGHT_PX = 20;
 
 function isStaged(f: GitFile): boolean {
   return f.index !== " " && f.index !== "?";
@@ -57,61 +34,19 @@ function isUnstaged(f: GitFile): boolean {
   return (f.worktree !== " " && f.worktree !== "?") || (f.index === "?" && f.worktree === "?");
 }
 
-function VirtualizedChangesDiff({
-  lines,
-  truncated,
-  scrollElementRef,
-}: {
-  lines: string[];
-  truncated: boolean;
-  scrollElementRef: RefObject<HTMLDivElement | null>;
-}) {
-  // oxlint-disable-next-line react/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: lines.length,
-    getScrollElement: () => scrollElementRef.current,
-    estimateSize: () => DIFF_LINE_HEIGHT_PX,
-    overscan: 20,
-    scrollMargin: 8,
-  });
-
-  useEffect(() => {
-    if (scrollElementRef.current) {
-      scrollElementRef.current.scrollTop = 0;
-    }
-  }, [lines, scrollElementRef]);
-
-  const virtualItems = virtualizer.getVirtualItems();
-  const totalHeight = virtualizer.getTotalSize();
-  const first = virtualItems[0];
-  const last = virtualItems[virtualItems.length - 1];
-  const topSpacer = first ? Math.max(0, first.start - 8) : 0;
-  const bottomSpacer = last ? Math.max(0, totalHeight - (last.end - 8)) : 0;
-
-  return (
-    <pre className="text-[12px] leading-[20px] font-mono min-w-max pb-6 pt-2">
-      {topSpacer > 0 && (
-        <div aria-hidden="true" style={{ height: topSpacer, overflowAnchor: "none" }} />
-      )}
-      {virtualItems.map((item) => {
-        const line = lines[item.index] ?? "";
-        return (
-          <div
-            key={item.key}
-            className={`h-[20px] px-3 whitespace-pre ${LINE_CLASS[classifyDiffLine(line)]}`}
-          >
-            {line || " "}
-          </div>
-        );
-      })}
-      {bottomSpacer > 0 && (
-        <div aria-hidden="true" style={{ height: bottomSpacer, overflowAnchor: "none" }} />
-      )}
-      {truncated && (
-        <div className="px-3 py-2 text-status-wait">Diff truncated (too large for the client).</div>
-      )}
-    </pre>
-  );
+function reconcileOpenFile(
+  next: GitFile | undefined,
+  prevStaged: boolean,
+  op?: GitWriteOp,
+): { file: GitFile; staged: boolean } | null {
+  if (!next) return null;
+  if (op === "stage" && isStaged(next)) return { file: next, staged: true };
+  if (op === "unstage" && isUnstaged(next)) return { file: next, staged: false };
+  if (prevStaged && isStaged(next)) return { file: next, staged: true };
+  if (!prevStaged && isUnstaged(next)) return { file: next, staged: false };
+  if (isStaged(next)) return { file: next, staged: true };
+  if (isUnstaged(next)) return { file: next, staged: false };
+  return null;
 }
 
 export function ChangesPanel({
@@ -131,7 +66,7 @@ export function ChangesPanel({
   const [open, setOpen] = useState<{ file: GitFile; staged: boolean } | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>("diff");
   const [wrapFile, setWrapFile] = useState(false);
-  const [diff, setDiff] = useState<DiffResult | null>(null);
+  const [diff, setDiff] = useState<GitDiffResult | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [fileView, setFileView] = useState<FileReadResult | null>(null);
@@ -148,23 +83,17 @@ export function ChangesPanel({
     setLoading(true);
     setError(null);
     try {
-      const resp = await wsClient.call<{ status: GitStatus }>(RPC_METHODS.GIT_STATUS, {
-        workspace_id: workspaceId,
-      });
+      const resp = await fetchGitStatus(workspaceId);
       if (seq === loadSeq.current) {
         setStatus(resp.status);
-        setOpen((prev) => {
-          if (!prev) return null;
-          const next = resp.status.files.find((f) => f.path === prev.file.path);
-          if (!next) return null;
-          if (prev.staged && isStaged(next)) return { file: next, staged: true };
-          if (!prev.staged && isUnstaged(next)) return { file: next, staged: false };
-          return isStaged(next)
-            ? { file: next, staged: true }
-            : isUnstaged(next)
-              ? { file: next, staged: false }
-              : null;
-        });
+        setOpen((prev) =>
+          prev
+            ? reconcileOpenFile(
+                resp.status.files.find((f) => f.path === prev.file.path),
+                prev.staged,
+              )
+            : null,
+        );
       }
     } catch (err) {
       if (seq !== loadSeq.current) return;
@@ -201,12 +130,11 @@ export function ChangesPanel({
     setDiffLoading(true);
     setDiff(null);
     setDiffError(null);
-    wsClient
-      .call<DiffResult>(RPC_METHODS.GIT_DIFF, {
-        workspace_id: workspaceId,
-        path: open.file.path,
-        staged: open.staged,
-      })
+    fetchGitDiff({
+      workspaceId,
+      path: open.file.path,
+      staged: open.staged,
+    })
       .then((r) => !cancelled && setDiff(r))
       .catch(
         (err) =>
@@ -227,11 +155,10 @@ export function ChangesPanel({
     setFileLoading(true);
     setFileView(null);
     setFileError(null);
-    wsClient
-      .call<FileReadResult>(RPC_METHODS.FILE_READ, {
-        workspace_id: workspaceId,
-        path: open.file.path,
-      })
+    readWorkspaceCodeFile({
+      workspaceId,
+      path: open.file.path,
+    })
       .then((r) => !cancelled && setFileView(r))
       .catch(
         (err) =>
@@ -249,32 +176,18 @@ export function ChangesPanel({
       setBusyPath(file.path);
       setActionError(null);
       setConfirmDiscardPath(null);
-      const method =
-        op === "stage"
-          ? RPC_METHODS.GIT_STAGE
-          : op === "unstage"
-            ? RPC_METHODS.GIT_UNSTAGE
-            : RPC_METHODS.GIT_DISCARD;
       try {
-        const resp = await wsClient.call<{ status: GitStatus }>(method, {
-          workspace_id: workspaceId,
-          path: file.path,
-        });
+        const resp = await mutateGitFile({ workspaceId, op, path: file.path });
         setStatus(resp.status);
-        setOpen((prev) => {
-          if (!prev || prev.file.path !== file.path) return prev;
-          const next = resp.status.files.find((f) => f.path === file.path);
-          if (!next) return null;
-          if (op === "stage" && isStaged(next)) return { file: next, staged: true };
-          if (op === "unstage" && isUnstaged(next)) return { file: next, staged: false };
-          if (prev.staged && isStaged(next)) return { file: next, staged: true };
-          if (!prev.staged && isUnstaged(next)) return { file: next, staged: false };
-          return isStaged(next)
-            ? { file: next, staged: true }
-            : isUnstaged(next)
-              ? { file: next, staged: false }
-              : null;
-        });
+        setOpen((prev) =>
+          prev && prev.file.path === file.path
+            ? reconcileOpenFile(
+                resp.status.files.find((f) => f.path === file.path),
+                prev.staged,
+                op,
+              )
+            : prev,
+        );
         setReloadNonce((n) => n + 1);
       } catch (err) {
         setActionError(err instanceof Error ? err.message : `Git ${op} failed.`);

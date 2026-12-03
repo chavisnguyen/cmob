@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RPC_METHODS, type SpendPeriod, type SpendSnapshot } from "../../protocol/rpc";
-import { wsClient, type ConnectionState } from "../../transport/wsClient";
+import { RPC_METHODS, type SpendPeriod, type SpendSnapshot } from "../protocol/rpc";
+import { wsClient, type ConnectionState } from "../transport/wsClient";
 
 const POLL_MS = 90_000;
 

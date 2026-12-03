@@ -7,8 +7,11 @@ import {
   type LocalNotificationPrefs,
 } from "../../notifications/localPrefs";
 import { pushManager } from "../../notifications/pushManager";
-import { RPC_METHODS } from "../../protocol/rpc";
-import { wsClient } from "../../transport/wsClient";
+import {
+  fetchPushPreferences,
+  isGatewayConnected,
+  savePushPreferences,
+} from "../../state/gatewayActions";
 import { haptic } from "../../native/haptics";
 
 /** Gateway categories (`PUSH_CATEGORIES` in push.rs) with labels. */
@@ -38,11 +41,6 @@ export function toggleMuted(
   return [...set].sort();
 }
 
-interface PrefsResponse {
-  categories: string[];
-  muted_categories: string[];
-}
-
 /** Per-category Web Push opt-outs and local in-app/browser notification toggles. */
 export function NotificationPrefs(): ReactElement {
   const [endpoint, setEndpoint] = useState<string | null>(null);
@@ -61,11 +59,9 @@ export function NotificationPrefs(): ReactElement {
     let cancelled = false;
     void (async () => {
       const ep = await pushManager.getEndpoint();
-      if (cancelled || !ep || wsClient.getState() !== "connected") return;
+      if (cancelled || !ep || !isGatewayConnected()) return;
       try {
-        const resp = await wsClient.call<PrefsResponse>(RPC_METHODS.PUSH_PREFERENCES, {
-          endpoint: ep,
-        });
+        const resp = await fetchPushPreferences(ep);
         if (cancelled) return;
         setEndpoint(ep);
         setCategories(resp.categories);
@@ -86,10 +82,7 @@ export function NotificationPrefs(): ReactElement {
     setMuted(next); // optimistic
     setError(null);
     try {
-      const resp = await wsClient.call<PrefsResponse>(RPC_METHODS.PUSH_PREFERENCES, {
-        endpoint,
-        muted_categories: next,
-      });
+      const resp = await savePushPreferences(endpoint, next);
       setMuted(resp.muted_categories);
     } catch {
       setMuted(muted);

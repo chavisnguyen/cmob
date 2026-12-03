@@ -9,7 +9,7 @@ import {
   formatTokens,
   SPEND_PERIODS,
 } from "./spendFormatting";
-import { useSpendSnapshot } from "./useSpendSnapshot";
+import { useSpendSnapshot } from "../../state/useSpendSnapshot";
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (

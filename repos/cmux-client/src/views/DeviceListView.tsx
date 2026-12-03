@@ -16,8 +16,12 @@ import { NotificationPrefs } from "../components/hosts/NotificationPrefs";
 import { RenameHostModal } from "../components/hosts/RenameHostModal";
 import { classifyHostType, type HostMachineType, type SavedHost } from "../hosts/hostStore";
 import { haptic } from "../native/haptics";
-import { RPC_METHODS } from "../protocol/rpc";
-import { wsClient, type ConnectionState } from "../transport/wsClient";
+import {
+  isGatewayConnected,
+  listAuthorizedDevices,
+  revokeAuthorizedDevice,
+  type ConnectionState,
+} from "../state/gatewayActions";
 
 const LazyPairHostModal = lazy(() =>
   import("../components/hosts/PairHostModal").then((m) => ({ default: m.PairHostModal })),
@@ -62,12 +66,12 @@ export function DeviceListView({
   const [revokeArmed, setRevokeArmed] = useState<string | null>(null);
 
   const refreshAuthorizedDevices = useCallback(async () => {
-    if (wsClient.getState() !== "connected") {
+    if (!isGatewayConnected()) {
       setAuthorizedDevices(null);
       return;
     }
     try {
-      const resp = await wsClient.call<{ devices?: unknown }>(RPC_METHODS.DEVICE_LIST);
+      const resp = await listAuthorizedDevices();
       setAuthorizedDevices(Array.isArray(resp?.devices) ? (resp.devices as DeviceInfo[]) : []);
     } catch {
       setAuthorizedDevices(null);
@@ -77,9 +81,9 @@ export function DeviceListView({
   useEffect(() => {
     let active = true;
     void (async () => {
-      if (wsClient.getState() === "connected") {
+      if (isGatewayConnected()) {
         try {
-          const resp = await wsClient.call<{ devices?: unknown }>(RPC_METHODS.DEVICE_LIST);
+          const resp = await listAuthorizedDevices();
           if (active) {
             setAuthorizedDevices(
               Array.isArray(resp?.devices) ? (resp.devices as DeviceInfo[]) : [],
@@ -120,7 +124,7 @@ export function DeviceListView({
     setRevokeArmed(null);
     haptic("medium");
     try {
-      await wsClient.call(RPC_METHODS.DEVICE_REVOKE, { device_id: id });
+      await revokeAuthorizedDevice(id);
     } finally {
       await refreshAuthorizedDevices();
     }

@@ -10,13 +10,8 @@ import {
 } from "../components/surface/SurfaceDetailHeader";
 import { SurfaceSwitchSheet } from "../components/surface/SurfaceSwitchSheet";
 import { surfaceIdentity } from "../domain/workspaceTree";
-import {
-  RPC_METHODS,
-  type ChatImageResult,
-  type SurfaceNode,
-  type WorkspaceNode,
-} from "../protocol/rpc";
-import { wsClient } from "../transport/wsClient";
+import type { SurfaceNode, WorkspaceNode } from "../protocol/rpc";
+import { fetchChatImageDataUrl } from "../state/gatewayActions";
 import { useChatSessionController } from "../state/useChatSessionController";
 
 const LazyOrcaChatView = lazy(() =>
@@ -73,14 +68,12 @@ export function SurfaceDetailView({
   const agentSessionId = surface.agent?.session_id;
   const surfaceKeyForImages = chat.surfaceKey;
   const fetchChatImage = useCallback(
-    async (imageId: string) => {
-      const img = await wsClient.call<ChatImageResult>(RPC_METHODS.CHAT_READ_IMAGE, {
-        surface_id: surfaceKeyForImages,
-        session_id: agentSessionId,
-        image_id: imageId,
-      });
-      return `data:${img.media_type};base64,${img.data}`;
-    },
+    (imageId: string) =>
+      fetchChatImageDataUrl({
+        surfaceId: surfaceKeyForImages,
+        sessionId: agentSessionId,
+        imageId,
+      }),
     [surfaceKeyForImages, agentSessionId],
   );
 

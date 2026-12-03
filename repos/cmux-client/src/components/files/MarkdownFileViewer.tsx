@@ -13,8 +13,8 @@ import {
 import { ChatFileLinkContext } from "../chat/ChatFileLinkContext";
 import { isMarkdownFilePath, resolveSiblingPath } from "../chat/mdPath";
 import { NativeChatProse } from "../chat/NativeChatProse";
-import { RPC_METHODS, type FileReadResult } from "../../protocol/rpc";
-import { wsClient } from "../../transport/wsClient";
+import type { FileReadResult } from "../../protocol/rpc";
+import { readWorkspaceOrMarkdownFile } from "../../state/gatewayActions";
 import { CodeFileBody } from "./CodeFileBody";
 
 const POLL_MS = 4_000;
@@ -65,19 +65,13 @@ export function MarkdownFileViewer({
       if (inFlightRef.current) return;
       inFlightRef.current = true;
       try {
-        const since =
-          opts.reset || mtimeRef.current === null ? {} : { since_mtime_ms: mtimeRef.current };
-        const res = surfaceId
-          ? await wsClient.call<FileReadResult>(RPC_METHODS.MARKDOWN_READ, {
-              surface_id: surfaceId,
-              ...(path ? { path } : {}),
-              ...since,
-            })
-          : await wsClient.call<FileReadResult>(RPC_METHODS.FILE_READ, {
-              workspace_id: workspaceId,
-              path,
-              ...since,
-            });
+        const sinceMtimeMs = opts.reset ? null : mtimeRef.current;
+        const res = await readWorkspaceOrMarkdownFile({
+          surfaceId,
+          workspaceId,
+          path: path ?? undefined,
+          sinceMtimeMs,
+        });
         mtimeRef.current = res.mtime_ms;
         setError(null);
         if (!res.unchanged) setFile(res);

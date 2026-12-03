@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cmux::agent_profile::{profile_for, split_legacy_submit};
-use crate::cmux::startup_dialog;
 use crate::cmux::uds_client::{CmuxUdsPool, UdsCallError};
+use crate::domain::agent_profile::{profile_for, split_legacy_submit};
+use crate::domain::startup_dialog;
 use crate::domain::dialog::{
     plan_approval_steps, plan_batch_question_steps_for_selector, plan_interrupt_keys,
     plan_question_answer_steps_checked, ApprovalPlanError, QuestionAnswerPlan,

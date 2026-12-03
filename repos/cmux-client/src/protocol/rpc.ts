@@ -407,3 +407,45 @@ export interface TerminalReplayPayload {
   render_grid?: RenderGridData;
   error?: string;
 }
+
+export interface GitFile {
+  path: string;
+  index: string;
+  worktree: string;
+  orig_path?: string;
+}
+
+export interface GitStatus {
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  files: GitFile[];
+}
+
+export interface GitDiffResult {
+  diff: string;
+  truncated: boolean;
+}
+
+export interface EffortChoice {
+  value: string;
+  label: string;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  description?: string;
+  efforts: EffortChoice[];
+  /** `/fast` toggle (Claude Opus). */
+  fast: boolean;
+}
+
+export interface AgentOptionsInfo {
+  agent_kind: string;
+  models: ModelOption[];
+  default_model?: string;
+  default_effort?: string;
+  mid_session: "command" | "picker";
+}

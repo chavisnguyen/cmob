@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, SlidersHorizontal, X } from "lucide-react";
-import { RPC_METHODS } from "../../protocol/rpc";
+import { fetchAgentOptions, setAgentOption } from "../../state/gatewayActions";
 import { useComposerState } from "../../state/useComposerState";
-import { wsClient } from "../../transport/wsClient";
 import {
   effortAfterModelChange,
   resolveDisplayedEfforts,
@@ -36,8 +35,7 @@ export function AgentOptionsSheet({
 
   useEffect(() => {
     let cancelled = false;
-    wsClient
-      .call<AgentOptionsInfo>(RPC_METHODS.AGENT_OPTIONS, { agent_kind: agentKind })
+    fetchAgentOptions(agentKind)
       .then((r) => !cancelled && setInfo(r))
       .catch(
         (e) =>
@@ -62,11 +60,7 @@ export function AgentOptionsSheet({
     setError(null);
     setNote(null);
     try {
-      const r = await wsClient.call<{ status: string }>(
-        RPC_METHODS.CHAT_SET_OPTION,
-        { surface_id: surfaceId, agent_kind: agentKind, option, value },
-        { timeoutMs: 30_000 },
-      );
+      const r = await setAgentOption({ surfaceId, agentKind, option, value });
       if (r.status === "picker_opened") {
         onClose();
         onOpenTerminal?.();

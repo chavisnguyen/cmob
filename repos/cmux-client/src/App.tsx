@@ -4,7 +4,7 @@ import { AppModals } from "./components/shell/AppModals";
 import { AppTopHeader } from "./components/shell/AppTopHeader";
 import { DesktopWorkspaceShell } from "./components/shell/DesktopWorkspaceShell";
 import { MobileWorkspaceShell } from "./components/shell/MobileWorkspaceShell";
-import { useUsageSnapshot } from "./components/usage/useUsageSnapshot";
+import { useUsageSnapshot } from "./state/useUsageSnapshot";
 import { INITIAL_TURN_PAGE_SIZE } from "./domain/chat/transcriptReducer";
 import { totalUnreadNotifications } from "./domain/workspaceTree";
 import { peekCachedWorkspaces } from "./hosts/workspaceCache";

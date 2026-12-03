@@ -2,27 +2,8 @@
  * Model / effort options of an agent (data comes from the gateway: `mobile.agent.options`).
  */
 
-export interface EffortChoice {
-  value: string;
-  label: string;
-}
-
-export interface ModelOption {
-  id: string;
-  label: string;
-  description?: string;
-  efforts: EffortChoice[];
-  /** `/fast` toggle (Claude Opus). */
-  fast: boolean;
-}
-
-export interface AgentOptionsInfo {
-  agent_kind: string;
-  models: ModelOption[];
-  default_model?: string;
-  default_effort?: string;
-  mid_session: "command" | "picker";
-}
+import type { AgentOptionsInfo, EffortChoice, ModelOption } from "../../protocol/rpc";
+export type { AgentOptionsInfo, EffortChoice, ModelOption };
 
 const OPTION_AGENTS = new Set([
   "claude",

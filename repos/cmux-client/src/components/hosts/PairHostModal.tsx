@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { QrCode, X } from "lucide-react";
 import { haptic } from "../../native/haptics";
 import { isStaticHostOrigin, parsePairingInput } from "../../protocol/pairing";
-import { wsClient } from "../../transport/wsClient";
+import { proposeHostPairing } from "../../state/gatewayActions";
 import { canScanQr } from "./deviceUtils";
 import { QrScanModal } from "./QrScanModal";
 
@@ -43,7 +43,7 @@ export function PairHostModal({
         setPasteError("Invalid pairing link or QR payload. Please try again.");
         return false;
       }
-      const ok = wsClient.proposePairing(offer);
+      const ok = proposeHostPairing(offer);
       if (!ok) {
         setPasteError("Could not initiate pairing with this host endpoint.");
         return false;
