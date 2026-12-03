@@ -97,6 +97,9 @@ self.addEventListener("notificationclick", (event) => {
   const query = new URLSearchParams();
   if (surfaceId) {
     query.set("surface", surfaceId);
+    if (typeof data.hostId === "string" && data.hostId) {
+      query.set("host", data.hostId);
+    }
     if (event.action === "approve") {
       query.set("approve", "1");
       if (typeof data.agent === "string" && data.agent) {

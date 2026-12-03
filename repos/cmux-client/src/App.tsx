@@ -67,6 +67,7 @@ export function App() {
   const resetWorkspacesRef = useRef<(nextEndpoint?: string | null) => void>(() => {});
   const fetchWorkspacesRef = useRef<(showSpinner?: boolean) => Promise<void>>(async () => {});
   const workspacesListRef = useRef<WorkspaceNode[]>(initialWorkspaces);
+  const pendingCrossHostJumpRef = useRef<string | null>(null);
 
   const handleJumpToSurface = useCallback(
     (targetSurfaceId: string): boolean => {
@@ -119,7 +120,29 @@ export function App() {
     workspacesListRef.current = workspaces;
     resetWorkspacesRef.current = resetWorkspacesForHost;
     fetchWorkspacesRef.current = fetchWorkspaces;
-  }, [workspaces, resetWorkspacesForHost, fetchWorkspaces]);
+    if (pendingCrossHostJumpRef.current && handleJumpToSurface(pendingCrossHostJumpRef.current)) {
+      pendingCrossHostJumpRef.current = null;
+    }
+  }, [workspaces, resetWorkspacesForHost, fetchWorkspaces, handleJumpToSurface]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const targetHostId = sp.get("host");
+    if (!targetHostId) return;
+    const targetHost = hostSession.hosts.find(
+      (h) => h.id === targetHostId || h.endpoint === targetHostId,
+    );
+    sp.delete("host");
+    const nextUrl = `${window.location.pathname}${sp.size > 0 ? `?${sp.toString()}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+    if (targetHost && targetHost.id !== hostSession.activeHostId) {
+      const targetSurface = sp.get("surface");
+      if (targetSurface) pendingCrossHostJumpRef.current = targetSurface;
+      hostSession.handleSwitchHost(targetHost);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (nav.isViewingSurface && nav.selectedSurface) {
@@ -140,7 +163,17 @@ export function App() {
     selectedSurface: nav.selectedSurface,
     isViewingSurface: nav.isViewingSurface,
     viewingSurfaceId: nav.viewingSurfaceId,
-    onJumpToSurface: (surfaceId) => void handleJumpToSurface(surfaceId),
+    onJumpToSurface: (surfaceId, hostId) => {
+      if (hostId && hostId !== hostSession.activeHostId) {
+        const targetHost = hostSession.hosts.find((h) => h.id === hostId || h.endpoint === hostId);
+        if (targetHost) {
+          pendingCrossHostJumpRef.current = surfaceId;
+          hostSession.handleSwitchHost(targetHost);
+          return;
+        }
+      }
+      void handleJumpToSurface(surfaceId);
+    },
     onNotificationStateChange: () => void fetchWorkspaces(false),
   });
 

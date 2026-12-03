@@ -27,6 +27,7 @@ export const RPC_METHODS = {
   PUSH_REGISTER: "mobile.push.register",
   PUSH_TEST: "mobile.push.test",
   PUSH_VAPID_KEY: "mobile.push.vapidKey",
+  PUSH_VAPID_SYNC: "mobile.push.vapidSync",
   PUSH_HISTORY: "mobile.push.history",
   PUSH_PREFERENCES: "mobile.push.preferences",
   CHAT_FORK: "mobile.chat.fork",

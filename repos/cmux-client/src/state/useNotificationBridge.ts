@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { matchesSurfaceId } from "../domain/workspaceTree";
 import { haptic } from "../native/haptics";
 import type { LocalNotificationPrefs } from "../notifications/localPrefs";
-import { pushManager } from "../notifications/pushManager";
+import {
+  loadSharedVapidKeys,
+  pushManager,
+  saveSharedVapidKeys,
+} from "../notifications/pushManager";
 import { RPC_METHODS, type WorkspaceNode } from "../protocol/rpc";
 import { wsClient, type ConnectionState } from "../transport/wsClient";
 import { stripResolvedQueryParams } from "./useWorkspaceStore";
@@ -22,7 +26,7 @@ export function useNotificationBridge({
   localPrefs: LocalNotificationPrefs;
   isViewingSurface: boolean;
   viewingSurfaceId: string | null;
-  onJumpToSurface: (surfaceId: string) => void;
+  onJumpToSurface: (surfaceId: string, hostId?: string) => void;
 }) {
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
     pushManager.getPermission(),
@@ -79,8 +83,10 @@ export function useNotificationBridge({
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === "cmux.notification.clicked") {
         const targetSurfaceId = event.data.data?.surfaceId;
+        const targetHostId =
+          typeof event.data.data?.hostId === "string" ? event.data.data.hostId : undefined;
         if (typeof targetSurfaceId === "string" && targetSurfaceId) {
-          onJumpToSurface(targetSurfaceId);
+          onJumpToSurface(targetSurfaceId, targetHostId);
           if (event.data.action === "approve") {
             const agentHint =
               typeof event.data.data?.agent === "string" ? event.data.data.agent : undefined;
@@ -137,8 +143,41 @@ export function useNotificationBridge({
 
   const subscribeToPush = useCallback(async () => {
     const { public_key } = await wsClient.call<{ public_key: string }>(RPC_METHODS.PUSH_VAPID_KEY);
-    const sub = await pushManager.subscribe(public_key);
-    if (sub) await wsClient.call(RPC_METHODS.PUSH_REGISTER, { ...sub });
+    let effectivePublicKey = public_key;
+    const shared = loadSharedVapidKeys();
+    if (!shared) {
+      try {
+        const exported = await wsClient.call<{ public_key: string; private_key: string }>(
+          RPC_METHODS.PUSH_VAPID_SYNC,
+        );
+        if (exported?.public_key && exported?.private_key) {
+          saveSharedVapidKeys(exported);
+          effectivePublicKey = exported.public_key;
+        }
+      } catch {
+        // Older gateway without mobile.push.vapidSync: fall back to host's key.
+      }
+    } else if (shared.public_key !== public_key) {
+      try {
+        const synced = await wsClient.call<{ public_key: string }>(RPC_METHODS.PUSH_VAPID_SYNC, {
+          public_key: shared.public_key,
+          private_key: shared.private_key,
+        });
+        if (synced?.public_key) {
+          effectivePublicKey = synced.public_key;
+        }
+      } catch {
+        // Older gateway without mobile.push.vapidSync: fall back to host's key.
+      }
+    }
+    const sub = await pushManager.subscribe(effectivePublicKey);
+    if (sub) {
+      const endpoint = wsClient.getEndpoint();
+      await wsClient.call(RPC_METHODS.PUSH_REGISTER, {
+        ...sub,
+        ...(endpoint ? { host_id: endpoint } : {}),
+      });
+    }
   }, []);
 
   const handleToggleNotifications = useCallback(async () => {

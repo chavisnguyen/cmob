@@ -32,7 +32,7 @@ export interface UseNotificationControllerOptions {
   selectedSurface: SurfaceNode | null;
   isViewingSurface: boolean;
   viewingSurfaceId: string | null;
-  onJumpToSurface: (surfaceId: string) => void;
+  onJumpToSurface: (surfaceId: string, hostId?: string) => void;
   onNotificationStateChange?: () => void;
 }
 

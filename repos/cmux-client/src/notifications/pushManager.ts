@@ -179,4 +179,35 @@ export class PushManager {
   }
 }
 
+export interface SharedVapidKeys {
+  public_key: string;
+  private_key: string;
+}
+
+const SHARED_VAPID_STORAGE_KEY = "cmux_shared_vapid_v1";
+
+export function loadSharedVapidKeys(): SharedVapidKeys | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(SHARED_VAPID_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SharedVapidKeys>;
+    if (typeof parsed.public_key === "string" && typeof parsed.private_key === "string") {
+      return { public_key: parsed.public_key, private_key: parsed.private_key };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSharedVapidKeys(keys: SharedVapidKeys): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(SHARED_VAPID_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const pushManager = new PushManager();

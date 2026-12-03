@@ -44,6 +44,7 @@ pub const METHOD_GIT_DISCARD: &str = "mobile.git.discard";
 pub const METHOD_DEVICE_LIST: &str = "mobile.device.list";
 pub const METHOD_DEVICE_REVOKE: &str = "mobile.device.revoke";
 pub const METHOD_PUSH_VAPID_KEY: &str = "mobile.push.vapidKey";
+pub const METHOD_PUSH_VAPID_SYNC: &str = "mobile.push.vapidSync";
 pub const METHOD_PUSH_HISTORY: &str = "mobile.push.history";
 pub const METHOD_SURFACE_NEW: &str = "mobile.surface.new";
 pub const METHOD_SURFACE_CLOSE: &str = "mobile.surface.close";

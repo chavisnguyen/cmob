@@ -3,7 +3,7 @@
 use crate::protocol::{
     JsonRpcError, JsonRpcRequest, JsonRpcResponse, METHOD_DEVICE_LIST, METHOD_DEVICE_REVOKE,
     METHOD_PUSH_HISTORY, METHOD_PUSH_PREFERENCES, METHOD_PUSH_REGISTER, METHOD_PUSH_TEST,
-    METHOD_PUSH_VAPID_KEY,
+    METHOD_PUSH_VAPID_KEY, METHOD_PUSH_VAPID_SYNC,
 };
 use crate::push::PushSubscription;
 use crate::server::AppState;
@@ -155,6 +155,42 @@ pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<Json
                 ),
             ),
         },
+        METHOD_PUSH_VAPID_SYNC => {
+            let pub_arg = req.params.get("public_key").and_then(|v| v.as_str());
+            let priv_arg = req.params.get("private_key").and_then(|v| v.as_str());
+            match (pub_arg, priv_arg) {
+                (Some(pk), Some(sk)) => match state.push_service.import_vapid_keys(pk, sk) {
+                    Ok(public_key) => JsonRpcResponse::result(
+                        req.id.clone(),
+                        serde_json::json!({ "public_key": public_key, "synced": true }),
+                    )
+                    .unwrap(),
+                    Err(msg) => JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::invalid_params(msg),
+                    ),
+                },
+                (None, None) => match state.push_service.export_vapid_keys() {
+                    Some((public_key, private_key)) => JsonRpcResponse::result(
+                        req.id.clone(),
+                        serde_json::json!({ "public_key": public_key, "private_key": private_key }),
+                    )
+                    .unwrap(),
+                    None => JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::internal_error(
+                            "Web Push is not configured (no VAPID key)".to_string(),
+                        ),
+                    ),
+                },
+                _ => JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::invalid_params(
+                        "Both public_key and private_key are required to import".to_string(),
+                    ),
+                ),
+            }
+        }
         METHOD_PUSH_TEST => {
             let sent = state
                 .push_service

@@ -280,6 +280,7 @@ async fn rpc_validation_push_devices_and_options() {
         keys: crate::push::PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() },
         device_id: None,
         muted_categories: vec![],
+        host_id: None,
     });
     assert_eq!(
         dispatch_rpc(&ask(METHOD_PUSH_PREFERENCES, serde_json::json!({ "endpoint": ep, "muted_categories": ["turn-finished", "bad"] })), &state).await.result.unwrap()["muted_categories"],

@@ -39,6 +39,29 @@ impl VapidKeys {
         write_private(path, &serde_json::to_string_pretty(&keys).unwrap_or_default());
         keys
     }
+
+    fn from_pair(public_key: &str, private_key: &str) -> Result<Self, String> {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        use jwt_simple::prelude::*;
+
+        let priv_bytes = URL_SAFE_NO_PAD
+            .decode(private_key.trim())
+            .map_err(|_| "Invalid base64url private_key".to_string())?;
+        let pub_bytes = URL_SAFE_NO_PAD
+            .decode(public_key.trim())
+            .map_err(|_| "Invalid base64url public_key".to_string())?;
+        let pair = ES256KeyPair::from_bytes(&priv_bytes)
+            .map_err(|_| "Invalid P-256 private_key".to_string())?;
+        if pair.public_key().public_key().to_bytes_uncompressed().as_slice() != pub_bytes.as_slice()
+        {
+            return Err("public_key does not match private_key".to_string());
+        }
+        Ok(Self {
+            private_key: private_key.trim().to_string(),
+            public_key: public_key.trim().to_string(),
+        })
+    }
 }
 
 /// Write a file readable only by the owner via atomic temp-file + `fsync` + rename.
@@ -137,6 +160,9 @@ pub struct PushSubscription {
     /// Notification categories this subscription opted out of (see `PUSH_CATEGORIES`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_categories: Vec<String>,
+    /// Client-recorded gateway endpoint id (`wss://...`) so notification clicks route to the right host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 /// Categories the gateway emits (`category` in the dispatch data, see server.rs dispatchers).
@@ -165,7 +191,8 @@ pub struct DispatchedNotification {
 #[derive(Clone, Default)]
 pub struct PushService {
     /// `Some` => real Web Push delivery enabled (production). `None` => in-memory only (tests).
-    vapid: Option<Arc<VapidKeys>>,
+    vapid: Arc<std::sync::RwLock<Option<Arc<VapidKeys>>>>,
+    vapid_path: Option<PathBuf>,
     client: Option<Arc<IsahcWebPushClient>>,
     subs_path: Option<PathBuf>,
     subscriptions: Arc<Mutex<Vec<PushSubscription>>>,
@@ -177,14 +204,16 @@ pub struct PushService {
 impl PushService {
     /// Production constructor: persistent VAPID keys + subscriptions under `~/.cmux/` and real delivery.
     pub fn with_storage(dir: PathBuf) -> Self {
-        let vapid = VapidKeys::load_or_create(&dir.join("vapid.json"));
+        let vapid_path = dir.join("vapid.json");
+        let vapid = VapidKeys::load_or_create(&vapid_path);
         let subs_path = dir.join("push_subscriptions.json");
         let subs: Vec<PushSubscription> = std::fs::read_to_string(&subs_path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         let mut svc = Self::new();
-        svc.vapid = Some(Arc::new(vapid));
+        *svc.vapid.write().unwrap() = Some(Arc::new(vapid));
+        svc.vapid_path = Some(vapid_path);
         svc.client = IsahcWebPushClient::new().ok().map(Arc::new);
         svc.subs_path = Some(subs_path);
         *svc.subscriptions.lock().unwrap() = subs;
@@ -198,7 +227,30 @@ impl PushService {
 
     /// VAPID public key for `PushManager.subscribe({ applicationServerKey })`.
     pub fn vapid_public_key(&self) -> Option<String> {
-        self.vapid.as_ref().map(|v| v.public_key.clone())
+        self.vapid.read().unwrap().as_ref().map(|v| v.public_key.clone())
+    }
+
+    /// Export `(public_key, private_key)` so a paired client can sync the same VAPID keypair across hosts.
+    pub fn export_vapid_keys(&self) -> Option<(String, String)> {
+        self.vapid
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|v| (v.public_key.clone(), v.private_key.clone()))
+    }
+
+    /// Replace this host's VAPID keypair with a shared `(public_key, private_key)` and persist `vapid.json`.
+    pub fn import_vapid_keys(&self, public_key: &str, private_key: &str) -> Result<String, String> {
+        let keys = VapidKeys::from_pair(public_key, private_key)?;
+        let out_pub = keys.public_key.clone();
+        if let Some(path) = &self.vapid_path {
+            let _persist_guard = self.persist_lock.lock().unwrap();
+            let json = serde_json::to_string_pretty(&keys).unwrap_or_default();
+            write_private(path, &json);
+        }
+        *self.vapid.write().unwrap() = Some(Arc::new(keys));
+        info!("Synchronized shared VAPID keypair ({})", short(&out_pub));
+        Ok(out_pub)
     }
 
     fn persist(&self) {
@@ -213,7 +265,8 @@ impl PushService {
 
     pub fn new() -> Self {
         Self {
-            vapid: None,
+            vapid: Arc::new(std::sync::RwLock::new(None)),
+            vapid_path: None,
             client: None,
             subs_path: None,
             subscriptions: Arc::new(Mutex::new(Vec::new())),
@@ -226,10 +279,18 @@ impl PushService {
     pub fn register(&self, sub: PushSubscription) {
         let mut guard = self.subscriptions.lock().unwrap();
         if let Some(existing) = guard.iter_mut().find(|s| s.endpoint == sub.endpoint) {
+            let mut changed = false;
             // Same browser registering again: keep its preferences. The device link is only filled in when
             // empty; another device re-registering a known endpoint must not take the subscription over.
             if existing.device_id.is_none() && sub.device_id.is_some() {
                 existing.device_id = sub.device_id;
+                changed = true;
+            }
+            if sub.host_id.is_some() && existing.host_id != sub.host_id {
+                existing.host_id = sub.host_id;
+                changed = true;
+            }
+            if changed {
                 drop(guard);
                 self.persist();
             }
@@ -388,17 +449,23 @@ impl PushService {
         );
 
         // Real delivery (RFC 8030 + RFC 8291 + VAPID RFC 8292). Failures never block the caller.
-        if let Some(vapid) = self.vapid.clone() {
-            let payload = serde_json::json!({
-                "title": title, "body": body, "tag": tag_str, "data": data,
-            })
-            .to_string();
+        let vapid_opt = self.vapid.read().unwrap().clone();
+        if let Some(vapid) = vapid_opt {
             let urgent = matches!(data.get("category").and_then(|c| c.as_str()), Some("needs-permission" | "agent-error" | "cmux-dialog"));
             for sub in subs {
+                let mut sub_data = data.clone();
+                if let Some(ref host_id) = sub.host_id
+                    && let Some(obj) = sub_data.as_object_mut()
+                {
+                    obj.entry("hostId".to_string()).or_insert_with(|| serde_json::json!(host_id));
+                }
+                let payload = serde_json::json!({
+                    "title": title, "body": body, "tag": tag_str, "data": sub_data,
+                })
+                .to_string();
                 let svc = self.clone();
                 let vapid = vapid.clone();
                 let client = self.client.clone();
-                let payload = payload.clone();
                 let tag = tag_str.clone();
                 tokio::spawn(async move {
                     match deliver(client.as_deref(), &vapid, &sub, payload.as_bytes(), urgent, &tag).await {
@@ -474,6 +541,7 @@ mod tests {
             },
             device_id: None,
             muted_categories: vec![],
+            host_id: None,
         };
 
         service.register(sub.clone());
@@ -525,6 +593,7 @@ mod tests {
             keys: PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() },
             device_id: None,
             muted_categories: vec![],
+            host_id: None,
         });
         // Restart: same key, same subscription
         let b = PushService::with_storage(dir.clone());
@@ -555,6 +624,7 @@ mod tests {
             keys: PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() },
             device_id: device.map(str::to_string),
             muted_categories: vec![],
+            host_id: None,
         }
     }
 
@@ -603,5 +673,30 @@ mod tests {
         assert_eq!(svc.list()[0].device_id.as_deref(), Some("dev_1"), "no hijack by re-register");
         assert!(!svc.set_muted_for("https://fcm.googleapis.com/a", &["turn-finished".into()], Some("dev_2")));
         assert!(svc.set_muted_for("https://fcm.googleapis.com/a", &["turn-finished".into()], Some("dev_1")));
+    }
+
+    #[test]
+    fn vapid_sync_validates_and_persists_shared_keypair() {
+        let dir_a = std::env::temp_dir().join(format!("cmux-vapid-a-{}", uuid::Uuid::new_v4()));
+        let dir_b = std::env::temp_dir().join(format!("cmux-vapid-b-{}", uuid::Uuid::new_v4()));
+        let a = PushService::with_storage(dir_a.clone());
+        let b = PushService::with_storage(dir_b.clone());
+
+        let (pub_a, priv_a) = a.export_vapid_keys().expect("export a");
+        assert_ne!(b.vapid_public_key().as_deref(), Some(pub_a.as_str()));
+
+        // Mismatched keypair must be rejected without mutating b.
+        let (pub_b, _) = b.export_vapid_keys().expect("export b");
+        assert!(b.import_vapid_keys(&pub_b, &priv_a).is_err());
+        assert_eq!(b.vapid_public_key().as_deref(), Some(pub_b.as_str()));
+
+        // Valid pair from A is adopted and persisted across restart.
+        assert_eq!(b.import_vapid_keys(&pub_a, &priv_a).unwrap(), pub_a);
+        assert_eq!(b.vapid_public_key().as_deref(), Some(pub_a.as_str()));
+        let b_reloaded = PushService::with_storage(dir_b.clone());
+        assert_eq!(b_reloaded.vapid_public_key().as_deref(), Some(pub_a.as_str()));
+
+        let _ = std::fs::remove_dir_all(dir_a);
+        let _ = std::fs::remove_dir_all(dir_b);
     }
 }
