@@ -68,11 +68,12 @@ self.addEventListener("push", (event) => {
       ]
     : [{ action: "open", title: "View" }];
 
-  const iconUrl = new URL("favicon.svg", self.registration.scope).href;
+  const iconUrl = new URL("cmob-icon-192.png", self.registration.scope).href;
+  const badgeUrl = new URL("cmob-badge-96.png", self.registration.scope).href;
   const options = {
     body: payload.body,
     icon: iconUrl,
-    badge: iconUrl,
+    badge: badgeUrl,
     tag: payload.tag || "cmux-notification",
     data: payload.data || {},
     actions,
