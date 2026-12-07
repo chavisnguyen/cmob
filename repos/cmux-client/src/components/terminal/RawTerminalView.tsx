@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import "@xterm/xterm/css/xterm.css";
 import { AlertCircle, ChevronDown, RefreshCw, TextSelect } from "lucide-react";
 import type { TerminalReplayPayload } from "../../protocol/rpc";
 import { useTerminalController } from "../../state/useTerminalController";
@@ -52,6 +51,12 @@ export function RawTerminalView({
     onResetFingerprint: handleResetFingerprintBridge,
     getApplicationCursorKeysMode: getApplicationCursorKeysModeBridge,
   });
+  const { syncViewportToGateway } = controller;
+  // Stable: an inline callback tore down and rebuilt the viewport ResizeObserver on every render.
+  const syncMobileViewport = useCallback(
+    () => void syncViewportToGateway("mobile"),
+    [syncViewportToGateway],
+  );
 
   const {
     viewportRef,
@@ -88,7 +93,7 @@ export function RawTerminalView({
     onSendBytes: controller.sendTerminalBytes,
     onSendPaste: controller.sendTerminalPaste,
     onSendScroll: controller.sendTerminalScroll,
-    onSyncMobileViewport: () => void controller.syncViewportToGateway("mobile"),
+    onSyncMobileViewport: syncMobileViewport,
   });
 
   useEffect(() => {

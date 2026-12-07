@@ -1,6 +1,6 @@
 [package]
 name = "cmux-gateway"
-version = "1.0.5"
+version = "1.0.6"
 edition = "2024"
 license = "MIT"
 description = "cmob - Cmux Mobile: watch and control cmux terminals and coding agents from a phone"
@@ -19,7 +19,7 @@ tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws"] }
 axum-extra = { version = "0.10", features = ["typed-header"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower-http = { version = "0.6", features = ["cors"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 uuid = { version = "1", features = ["v4", "fast-rng"] }
@@ -34,3 +34,8 @@ jwt-simple = { version = "=0.12.17", default-features = false, features = ["pure
 qrcode = { version = "0.14", default-features = false }
 libc = "0.2"
 
+# Smaller, faster daemon binary. No `panic = "abort"`: spawned tasks rely on catching panics.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

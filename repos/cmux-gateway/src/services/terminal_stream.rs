@@ -70,10 +70,23 @@ fn render_grid_content_hash(rg: &serde_json::Value) -> u64 {
     ] {
         if let Some(value) = rg.get(key) {
             key.hash(&mut hasher);
-            serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
+            // Stream the JSON straight into the hasher: no ~26 KB String per field, ~7x/s per subscriber.
+            let _ = serde_json::to_writer(HashWriter(&mut hasher), value);
         }
     }
     hasher.finish()
+}
+
+struct HashWriter<'a, H: std::hash::Hasher>(&'a mut H);
+
+impl<H: std::hash::Hasher> std::io::Write for HashWriter<'_, H> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 pub fn terminal_replay_fingerprint(payload: &serde_json::Value, mode: &str) -> String {

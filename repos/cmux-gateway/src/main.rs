@@ -92,6 +92,11 @@ fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     let cli = Cli::parse();
+    // The token now lives in `cli`; keep it out of every child process (curl, git, agy, security...).
+    // SAFETY: still single-threaded, no runtime started yet.
+    unsafe {
+        std::env::remove_var("CMUX_GATEWAY_TOKEN");
+    }
     let result = match cli.command {
         Command::Serve(args) => serve(args).map_err(|e| e.to_string()),
         Command::Setup => cli::setup(),
@@ -150,6 +155,11 @@ async fn serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     cli::write_pid();
     info!("Server listening on http://{}", bind_addr);
 
+    // Keystroke echo and terminal frames are tiny: disable Nagle so they are not held back for an ACK.
+    use axum::serve::ListenerExt;
+    let listener = listener.tap_io(|tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
     axum::serve(listener, router).await?;
 
     Ok(())

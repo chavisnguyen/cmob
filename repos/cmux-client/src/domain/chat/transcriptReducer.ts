@@ -329,12 +329,13 @@ export function reduceChatSession(
         nextActivityText = frame.is_working ? (cleanActivity(frame.activity) ?? "Thinking…") : null;
       }
 
-      const nextActiveSubagents = Array.isArray(frame.active_subagents)
-        ? frame.active_subagents
-        : state.activeSubagents;
-      const nextActiveBackgroundTasks = Array.isArray(frame.active_background_tasks)
-        ? frame.active_background_tasks
-        : state.activeBackgroundTasks;
+      // The gateway attaches these arrays to every frame; reusing the previous (usually empty) array keeps
+      // the view-model memo from rebuilding every timeline row when nothing changed.
+      const nextActiveSubagents = keepIfBothEmpty(frame.active_subagents, state.activeSubagents);
+      const nextActiveBackgroundTasks = keepIfBothEmpty(
+        frame.active_background_tasks,
+        state.activeBackgroundTasks,
+      );
 
       const hasTurnPayload = Array.isArray(frame.turns) || Array.isArray(frame.tail_turns);
       return {
@@ -452,4 +453,9 @@ export function reduceChatSession(
       return { ...state, pendingSends: nextPending, now: action.now };
     }
   }
+}
+
+function keepIfBothEmpty<T>(next: T[] | undefined | null, prev: T[]): T[] {
+  if (!Array.isArray(next)) return prev;
+  return next.length === 0 && prev.length === 0 ? prev : next;
 }

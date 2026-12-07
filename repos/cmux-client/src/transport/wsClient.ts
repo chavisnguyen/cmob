@@ -57,6 +57,8 @@ export class GatewayWsClient {
   private reconnectAttempts = 0;
   private redeeming = false;
   private probing = false;
+  /** Last time any frame arrived; lets the heartbeat skip busy sockets and spot sockets that died in the background. */
+  private lastRxAt = 0;
   private hostGeneration = 0;
   private endpoint: string | null;
   private pendingTicket: { ticket: string; endpoint: string } | null;
@@ -158,7 +160,8 @@ export class GatewayWsClient {
   private setState(state: ConnectionState): void {
     this.currentState = state;
     this.heartbeatTimer = syncHeartbeatTimer(this.heartbeatTimer, state === "connected", () => {
-      void this.probe(8000);
+      // Traffic already proves the socket alive; only probe a quiet one.
+      if (Date.now() - this.lastRxAt > 15_000) void this.probe(8000);
     });
     const reported = this.getState();
     for (const listener of this.stateChangeListeners) listener(reported);
@@ -169,7 +172,10 @@ export class GatewayWsClient {
     this.lifecycleCleanup = installPageWakeListeners(() => {
       if (!this.shouldReconnect) return;
       if (this.currentState === "connected") {
-        void this.probe(4000);
+        // Silent for longer than two heartbeats means the page was suspended; on iOS that socket is
+        // usually dead while still reporting OPEN, so reconnect now instead of waiting out a probe.
+        if (Date.now() - this.lastRxAt > 45_000) this.reconnect();
+        else void this.probe(4000);
       } else if (this.currentState === "disconnected" || this.currentState === "error") {
         if (this.reconnectTimer) {
           clearTimeout(this.reconnectTimer);
@@ -347,6 +353,11 @@ export class GatewayWsClient {
     try {
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
+      // A dead route (e.g. Tailscale off) can leave a socket CONNECTING for tens of seconds: give up
+      // early so the backoff loop retries once the network is back.
+      setTimeout(() => {
+        if (this.ws === socket && this.currentState !== "connected") socket.close();
+      }, 10_000);
       socket.onopen = () => {
         if (this.ws !== socket) return;
         this.setState("authenticating");
@@ -378,6 +389,7 @@ export class GatewayWsClient {
 
   private handleMessage(socket: WebSocket, rawText: string): void {
     if (this.ws !== socket) return;
+    this.lastRxAt = Date.now();
     try {
       const raw = JSON.parse(rawText);
       if (raw.type === "auth_ok") {

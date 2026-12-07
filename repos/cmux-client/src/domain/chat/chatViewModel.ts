@@ -28,6 +28,8 @@ export interface ChatViewModel {
   needsAnswer: boolean;
 }
 
+const settledItemCache = new WeakMap<AgentTurn, ChatTimelineItem>();
+
 export function buildTimelineItemForTurn(params: {
   turn: AgentTurn;
   isLastTurn: boolean;
@@ -166,6 +168,22 @@ export function buildChatViewModel(params: {
   const timeline: ChatTimelineItem[] = allTurns.map((turn, idx) => {
     const isLastTurn = idx === allTurns.length - 1;
     const pendingMeta = pendingById.get(turn.id);
+    // A settled turn's item depends only on the turn object, and the reducer keeps unchanged turns
+    // referentially stable: reuse the item so memoised rows skip re-rendering on every frame.
+    if (!isLastTurn && !pendingMeta) {
+      let item = settledItemCache.get(turn);
+      if (!item) {
+        item = buildTimelineItemForTurn({
+          turn,
+          isLastTurn: false,
+          isWorking: false,
+          activeAwaitingEventIdx: null,
+          activeAwaitingRef: null,
+        });
+        settledItemCache.set(turn, item);
+      }
+      return item;
+    }
     return buildTimelineItemForTurn({
       turn,
       isLastTurn,

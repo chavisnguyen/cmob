@@ -77,15 +77,26 @@ export function useChatScrollController({
     programmaticUntilRef.current = Math.max(programmaticUntilRef.current, nowMs() + durationMs);
   }, []);
 
+  // Stable per timeline: virtual-core memoises its measurement pass on `getItemKey`, so a fresh closure
+  // each render re-estimates every unmeasured turn on every scroll event.
+  const estimateSize = useCallback(
+    (index: number) => {
+      const item = timeline[index];
+      return item ? estimateTimelineItemHeight(item, surfaceId) : 80;
+    },
+    [timeline, surfaceId],
+  );
+  const getItemKey = useCallback(
+    (index: number) => timeline[index]?.id || `turn-${index}`,
+    [timeline],
+  );
+
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useVirtualizer({
     count: timeline.length,
     getScrollElement: () => scrollContainerRef.current,
-    estimateSize: (index) => {
-      const item = timeline[index];
-      return item ? estimateTimelineItemHeight(item, surfaceId) : 80;
-    },
-    getItemKey: (index) => timeline[index]?.id || `turn-${index}`,
+    estimateSize,
+    getItemKey,
     overscan: 6,
     gap: TURN_LIST_GAP_PX,
     scrollMargin,

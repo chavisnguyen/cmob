@@ -200,7 +200,6 @@ export function turnsStructurallyEqual(oldTurn: AgentTurn, nextTurn: AgentTurn):
   if (oldTurn.truncated && !nextTurn.truncated) return false;
   if (oldTurn.id !== nextTurn.id || oldTurn.role !== nextTurn.role) return false;
   if (oldTurn.events.length !== nextTurn.events.length) return false;
-  if (computeTurnDigest(oldTurn) !== computeTurnDigest(nextTurn)) return false;
   for (let i = 0; i < oldTurn.events.length; i += 1) {
     if (!eventsEqual(oldTurn.events[i], nextTurn.events[i])) return false;
   }

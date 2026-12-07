@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentTurn } from "../../protocol/event";
-import { buildTimelineItemForTurn } from "./chatViewModel";
+import { buildChatViewModel, buildTimelineItemForTurn } from "./chatViewModel";
 import { computeTurnDigest } from "./turnMerge";
 
 const params = (turn: AgentTurn) => ({
@@ -61,5 +61,16 @@ describe("user prompt images", () => {
       { kind: "user-image", image_id: "x#0", media_type: "image/png" },
     ]);
     expect(computeTurnDigest(base)).not.toBe(computeTurnDigest(withImage));
+  });
+});
+
+describe("settled timeline items", () => {
+  it("reuses the item of an unchanged turn across frames, rebuilds only the live tail", () => {
+    const settled = userTurn([{ kind: "user", text: "hi" }]);
+    const tail: AgentTurn = { ...userTurn([{ kind: "user", text: "next" }]), id: "t2" };
+    const a = buildChatViewModel({ turns: [settled, tail], isWorking: true });
+    const b = buildChatViewModel({ turns: [settled, tail], isWorking: true });
+    expect(b.timeline[0]).toBe(a.timeline[0]);
+    expect(b.timeline[1]).not.toBe(a.timeline[1]);
   });
 });

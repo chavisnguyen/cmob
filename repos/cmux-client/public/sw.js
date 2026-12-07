@@ -9,7 +9,59 @@ self.addEventListener("install", () => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([self.clients.claim(), trimAssetCache()]));
+});
+
+// ---- Offline app shell --------------------------------------------------------------------------
+// Build assets are content-hashed (`assets/name-HASH.js`), so they are immutable: serve them
+// cache-first. That makes relaunches instant and keeps old chunks loadable by a tab that was opened
+// before a deploy replaced them. Navigations go to the network first and fall back to the last
+// good page when offline.
+const ASSET_CACHE = "cmob-assets-v1";
+const SHELL_CACHE = "cmob-shell-v1";
+const MAX_ASSETS = 300;
+
+async function trimAssetCache() {
+  const cache = await caches.open(ASSET_CACHE);
+  const keys = await cache.keys();
+  // Cache keys keep insertion order: drop the oldest first.
+  await Promise.all(
+    keys.slice(0, Math.max(0, keys.length - MAX_ASSETS)).map((k) => cache.delete(k)),
+  );
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(ASSET_CACHE);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok) void cache.put(request, res.clone());
+  return res;
+}
+
+async function networkFirstPage(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    const res = await fetch(request);
+    if (res.ok) void cache.put("shell", res.clone());
+    return res;
+  } catch (err) {
+    const hit = await cache.match("shell");
+    if (hit) return hit;
+    throw err;
+  }
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (request.mode === "navigate") {
+    event.respondWith(networkFirstPage(request));
+  } else if (/\/assets\/[^/]+-[\w-]{8,}\.\w+$/.test(url.pathname)) {
+    event.respondWith(cacheFirst(request));
+  }
 });
 
 async function closeNotificationsByTags(tags) {

@@ -59,6 +59,13 @@ export function useNotificationController({
   const selectedSurfaceRef = useRef(selectedSurface);
   const isViewingSurfaceRef = useRef(isViewingSurface);
   const onNotificationStateChangeRef = useRef(onNotificationStateChange);
+  // App passes an inline callback; a ref keeps the SW-register / WS-listener effects from re-running
+  // (and re-showing the dismissed iOS banner) on every App render.
+  const onJumpToSurfaceRef = useRef(onJumpToSurface);
+  const stableJumpToSurface = useCallback(
+    (surfaceId: string, hostId?: string) => onJumpToSurfaceRef.current(surfaceId, hostId),
+    [],
+  );
 
   useEffect(() => {
     localPrefsRef.current = localPrefs;
@@ -76,6 +83,10 @@ export function useNotificationController({
     onNotificationStateChangeRef.current = onNotificationStateChange;
   }, [onNotificationStateChange]);
 
+  useEffect(() => {
+    onJumpToSurfaceRef.current = onJumpToSurface;
+  }, [onJumpToSurface]);
+
   useEffect(() => subscribeLocalNotificationPrefs(setLocalPrefs), []);
 
   const { notifPermission, showIosPwaBanner, setShowIosPwaBanner, handleToggleNotifications } =
@@ -86,7 +97,7 @@ export function useNotificationController({
       localPrefs,
       isViewingSurface,
       viewingSurfaceId,
-      onJumpToSurface,
+      onJumpToSurface: stableJumpToSurface,
     });
 
   useEffect(() => {
@@ -191,7 +202,7 @@ export function useNotificationController({
             });
             notif.onclick = () => {
               window.focus?.();
-              onJumpToSurface(alert.surface_id);
+              stableJumpToSurface(alert.surface_id);
               notif.close();
             };
             browserNotifsRef.current.set(alert.tag, notif);
@@ -221,7 +232,7 @@ export function useNotificationController({
         onNotificationStateChangeRef.current?.();
       }
     });
-  }, [dispatchToast, onJumpToSurface]);
+  }, [dispatchToast, stableJumpToSurface]);
 
   return {
     notifPermission,

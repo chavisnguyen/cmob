@@ -468,7 +468,14 @@ impl PushService {
                 let client = self.client.clone();
                 let tag = tag_str.clone();
                 tokio::spawn(async move {
-                    match deliver(client.as_deref(), &vapid, &sub, payload.as_bytes(), urgent, &tag).await {
+                    // isahc's send never times out on its own; a hung push service must not pin this task forever.
+                    let sent = tokio::time::timeout(
+                        std::time::Duration::from_secs(20),
+                        deliver(client.as_deref(), &vapid, &sub, payload.as_bytes(), urgent, &tag),
+                    )
+                    .await
+                    .unwrap_or(Err(WebPushError::Unspecified));
+                    match sent {
                         Ok(()) => info!("Web Push delivered to {}", short(&sub.endpoint)),
                         Err(WebPushError::EndpointNotValid(_))
                         | Err(WebPushError::EndpointNotFound(_))

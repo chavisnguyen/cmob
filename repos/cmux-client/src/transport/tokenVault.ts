@@ -24,7 +24,7 @@ export function getCookie(name: string): string | null {
 export function setCookie(name: string, value: string, days = 365): void {
   if (typeof document === "undefined") return;
   const expires = new Date(Date.now() + days * 864e5).toUTCString();
-  document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+  document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax${globalThis.location?.protocol === "https:" ? "; Secure" : ""}`;
 }
 
 /**
@@ -99,7 +99,8 @@ export function persistStoredToken(token: string): void {
   } catch {
     // Ignore
   }
-  setCookie("cmux_token", token, 365);
+  // On a shared static host (github.io) a cookie would ride along on every request to every sibling site.
+  if (!isStaticHostOrigin(window.location)) setCookie("cmux_token", token, 365);
   if (!getStoredEndpoint() && !isStaticHostOrigin(window.location)) {
     sanitizePairingInAddressBar(token);
   }

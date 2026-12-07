@@ -199,6 +199,20 @@ fn query(db: &Path, sql: &str) -> Result<Vec<serde_json::Value>, String> {
         .spawn()
         .map_err(|e| format!("sqlite3: {e}"))?;
 
+    // Drain both pipes on helper threads: sqlite3 blocks once a pipe buffer (~64 KiB) fills, so
+    // reading only after exit would deadlock on large result sets.
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out_reader = drain(child.stdout.take());
+    let err_reader = drain(child.stderr.take());
+
     let deadline = Instant::now() + SQLITE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -213,20 +227,15 @@ fn query(db: &Path, sql: &str) -> Result<Vec<serde_json::Value>, String> {
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("sqlite3: {e}"));
             }
         }
     };
 
-    let mut stdout = Vec::new();
-    if let Some(mut out) = child.stdout.take() {
-        let _ = out.read_to_end(&mut stdout);
-    }
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
     if !status.success() {
-        let mut stderr = Vec::new();
-        if let Some(mut err) = child.stderr.take() {
-            let _ = err.read_to_end(&mut stderr);
-        }
         return Err(String::from_utf8_lossy(&stderr).trim().to_string());
     }
     let text = String::from_utf8_lossy(&stdout);
@@ -528,6 +537,18 @@ mod tests {
     use super::*;
     use crate::protocol::event::{AgentEvent, AgentRole};
     use crate::providers::opencode::build_turns;
+
+    /// Output far beyond a 64 KiB pipe buffer must not deadlock sqlite3 (it used to time out after 3 s).
+    #[test]
+    fn query_handles_output_larger_than_pipe_buffer() {
+        if Command::new("sqlite3").arg("-version").output().is_err() {
+            return; // sqlite3 CLI not installed (e.g. minimal CI image)
+        }
+        let sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000) \
+                   SELECT x, printf('%.100c', 'p') AS pad FROM c";
+        let rows = query(Path::new(":memory:"), sql).expect("large result should not time out");
+        assert_eq!(rows.len(), 5000);
+    }
 
     fn row(seq: u64, kind: &str, data: serde_json::Value) -> serde_json::Value {
         serde_json::json!({ "seq": seq, "id": format!("m{seq}"), "type": kind, "data": data.to_string() })

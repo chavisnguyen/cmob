@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal as XtermTerminal } from "@xterm/xterm";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
+import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import {
   accumulateWheelLines,
   applyStickyModifiersToText,
@@ -186,107 +185,136 @@ export function useXtermInstance({
     setEngineError(null);
     setShowScrollBottomPill(false);
 
-    let term: XtermTerminal;
-    try {
-      term = new XtermTerminal({
-        allowProposedApi: true,
-        fontFamily: TERMINAL_FONT_FAMILY,
-        fontSize: FIXED_FONT_SIZE,
-        lineHeight: 1.25,
-        scrollback: 500,
-        cursorBlink: true,
-        convertEol: false,
-        disableStdin: false,
-        theme: { background: "#141413", foreground: "#ededeb", cursor: "#ededeb" },
-      });
-
-      const unicodeAddon = new Unicode11Addon();
-      term.loadAddon(unicodeAddon);
-      term.unicode.activeVersion = "11";
-      term.open(host);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error("xterm failed to start:", error);
-      setEngineError(`Failed to start terminal engine: ${message}`);
-      return;
-    }
-
     let disposed = false;
-    let webglAddon: { dispose: () => void } | null = null;
-    void import("@xterm/addon-webgl")
-      .then(({ WebglAddon }) => {
-        if (disposed) return;
-        try {
-          const addon = new WebglAddon();
-          addon.onContextLoss(() => {
-            addon.dispose();
-            if (webglAddon === addon) webglAddon = null;
-          });
-          term.loadAddon(addon);
-          webglAddon = addon;
-        } catch {
-          webglAddon = null;
-        }
-      })
-      .catch(() => {});
-
-    const onPaste = (event: ClipboardEvent) => {
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      if (!text) return;
-      event.preventDefault();
-      event.stopPropagation();
-      shouldAutoScrollRef.current = true;
-      void onSendPaste(text);
-    };
-    host.addEventListener("paste", onPaste, { capture: true });
-
-    const dataDisposable = term.onData((rawData) => {
-      const bytes = applyStickyModifiersToText(rawData, ctrlLatchRef.current, altLatchRef.current);
-      consumeLatches();
-      shouldAutoScrollRef.current = true;
-      void onSendBytes(bytes);
-    });
-
-    const scrollDisposable = term.onScroll(() => {
-      if (isWritingGridRef.current) return;
-      if (modesRef.current.altScreen) {
-        setShowScrollBottomPill(false);
+    let teardown: (() => void) | null = null;
+    // xterm is the fallback engine (wterm is the default): load it only when this hook actually runs,
+    // so the wterm path never downloads its ~85 KB gzip.
+    void (async () => {
+      let XtermCtor: typeof XtermTerminal;
+      let Unicode11Addon: typeof import("@xterm/addon-unicode11").Unicode11Addon;
+      try {
+        const [xterm, unicode] = await Promise.all([
+          import("@xterm/xterm"),
+          import("@xterm/addon-unicode11"),
+          import("@xterm/xterm/css/xterm.css"),
+        ]);
+        XtermCtor = xterm.Terminal;
+        Unicode11Addon = unicode.Unicode11Addon;
+      } catch (error) {
+        if (!disposed) setEngineError(`Failed to load terminal engine: ${String(error)}`);
         return;
       }
-      const activeBuffer = term.buffer.active;
-      const atBottom = activeBuffer.viewportY >= activeBuffer.baseY - 1;
-      shouldAutoScrollRef.current = atBottom;
-      setShowScrollBottomPill(!atBottom && activeBuffer.baseY > 0);
-    });
+      if (disposed) return;
 
-    term.attachCustomWheelEventHandler((wheelEvent) => {
-      if (modesRef.current.altScreen || modesRef.current.mouseTrackingMode !== "none") {
-        const deltaPx = normalizeWheelDeltaPx(wheelEvent.deltaY, wheelEvent.deltaMode, 16);
-        const { lines, remainderPx } = accumulateWheelLines(wheelAccPxRef.current, deltaPx, 16);
-        wheelAccPxRef.current = remainderPx;
-        if (lines !== 0) {
-          void onSendScroll(lines);
-        }
-        return false;
+      let term: XtermTerminal;
+      try {
+        term = new XtermCtor({
+          allowProposedApi: true,
+          fontFamily: TERMINAL_FONT_FAMILY,
+          fontSize: FIXED_FONT_SIZE,
+          lineHeight: 1.25,
+          scrollback: 500,
+          cursorBlink: true,
+          convertEol: false,
+          disableStdin: false,
+          theme: { background: "#141413", foreground: "#ededeb", cursor: "#ededeb" },
+        });
+
+        const unicodeAddon = new Unicode11Addon();
+        term.loadAddon(unicodeAddon);
+        term.unicode.activeVersion = "11";
+        term.open(host);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error("xterm failed to start:", error);
+        setEngineError(`Failed to start terminal engine: ${message}`);
+        return;
       }
-      return true;
-    });
 
-    termRef.current = term;
-    handleRef.current = xtermHandle(term);
-    setEngineReady(true);
-    requestAnimationFrame(() => recomputeDesktopTransform());
+      let webglAddon: { dispose: () => void } | null = null;
+      void import("@xterm/addon-webgl")
+        .then(({ WebglAddon }) => {
+          if (disposed) return;
+          try {
+            const addon = new WebglAddon();
+            addon.onContextLoss(() => {
+              addon.dispose();
+              if (webglAddon === addon) webglAddon = null;
+            });
+            term.loadAddon(addon);
+            webglAddon = addon;
+          } catch {
+            webglAddon = null;
+          }
+        })
+        .catch(() => {});
+
+      const onPaste = (event: ClipboardEvent) => {
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        if (!text) return;
+        event.preventDefault();
+        event.stopPropagation();
+        shouldAutoScrollRef.current = true;
+        void onSendPaste(text);
+      };
+      host.addEventListener("paste", onPaste, { capture: true });
+
+      const dataDisposable = term.onData((rawData) => {
+        const bytes = applyStickyModifiersToText(
+          rawData,
+          ctrlLatchRef.current,
+          altLatchRef.current,
+        );
+        consumeLatches();
+        shouldAutoScrollRef.current = true;
+        void onSendBytes(bytes);
+      });
+
+      const scrollDisposable = term.onScroll(() => {
+        if (isWritingGridRef.current) return;
+        if (modesRef.current.altScreen) {
+          setShowScrollBottomPill(false);
+          return;
+        }
+        const activeBuffer = term.buffer.active;
+        const atBottom = activeBuffer.viewportY >= activeBuffer.baseY - 1;
+        shouldAutoScrollRef.current = atBottom;
+        setShowScrollBottomPill(!atBottom && activeBuffer.baseY > 0);
+      });
+
+      term.attachCustomWheelEventHandler((wheelEvent) => {
+        if (modesRef.current.altScreen || modesRef.current.mouseTrackingMode !== "none") {
+          const deltaPx = normalizeWheelDeltaPx(wheelEvent.deltaY, wheelEvent.deltaMode, 16);
+          const { lines, remainderPx } = accumulateWheelLines(wheelAccPxRef.current, deltaPx, 16);
+          wheelAccPxRef.current = remainderPx;
+          if (lines !== 0) {
+            void onSendScroll(lines);
+          }
+          return false;
+        }
+        return true;
+      });
+
+      termRef.current = term;
+      handleRef.current = xtermHandle(term);
+      setEngineReady(true);
+      requestAnimationFrame(() => recomputeDesktopTransform());
+
+      teardown = () => {
+        host.removeEventListener("paste", onPaste, { capture: true });
+        dataDisposable.dispose();
+        scrollDisposable.dispose();
+        webglAddon?.dispose();
+        term.dispose();
+        termRef.current = null;
+        handleRef.current = null;
+      };
+    })();
 
     return () => {
       disposed = true;
       setEngineReady(false);
-      host.removeEventListener("paste", onPaste, { capture: true });
-      dataDisposable.dispose();
-      scrollDisposable.dispose();
-      webglAddon?.dispose();
-      term.dispose();
-      termRef.current = null;
-      handleRef.current = null;
+      teardown?.();
     };
   }, [
     surfaceId,

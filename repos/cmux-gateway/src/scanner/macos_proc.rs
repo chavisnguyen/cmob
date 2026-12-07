@@ -118,7 +118,30 @@ pub fn parse_kern_procargs2(buf: &[u8]) -> Option<String> {
     }
 }
 
+type ArgvKey = (libc::pid_t, u64, u64, [libc::c_char; 16]);
+
+/// argv per live process, keyed by identity: a pid's start time never changes and `pbi_comm` changes
+/// on exec, so a hit is always current. Saves a 64 KiB `KERN_PROCARGS2` read per TTY process per tick.
+static ARGV_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<ArgvKey, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
 fn read_proc_command_line(pid: libc::pid_t, bsd: &libc::proc_bsdinfo) -> String {
+    let key: ArgvKey = (pid, bsd.pbi_start_tvsec, bsd.pbi_start_tvusec, bsd.pbi_comm);
+    if let Some(hit) = ARGV_CACHE.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return hit;
+    }
+    let cmd = read_proc_command_line_uncached(pid, bsd);
+    if let Ok(mut c) = ARGV_CACHE.lock() {
+        // ponytail: wholesale clear bounds memory; dead pids are dropped at most every 4096 inserts.
+        if c.len() >= 4096 {
+            c.clear();
+        }
+        c.insert(key, cmd.clone());
+    }
+    cmd
+}
+
+fn read_proc_command_line_uncached(pid: libc::pid_t, bsd: &libc::proc_bsdinfo) -> String {
     let mut mib: [libc::c_int; 3] = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size: libc::size_t = 0;
     // SAFETY: querying required buffer size (`oldp = null`).
@@ -234,11 +257,12 @@ pub fn scan_agent_epochs_by_tty() -> Option<HashMap<String, SurfaceRunEpoch>> {
     let (pids, count) = loop {
         let mut buf = vec![0i32; cap_pids];
         let byte_cap = (buf.len() * size_of::<i32>()) as libc::c_int;
-        let got_bytes = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), byte_cap) };
-        if got_bytes <= 0 {
+        // `proc_listallpids` returns a PID count, not bytes (see `list_tty_processes`).
+        let got = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), byte_cap) };
+        if got <= 0 {
             return None;
         }
-        let got_pids = (got_bytes as usize) / size_of::<i32>();
+        let got_pids = got as usize;
         if got_pids == 0 {
             return Some(HashMap::new());
         }

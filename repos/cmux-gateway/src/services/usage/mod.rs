@@ -196,7 +196,8 @@ impl UsageService {
                 let in_cooldown = now < entry.retry_after_until_ms;
                 let cache_fresh = entry.last_result.is_some()
                     && now.saturating_sub(entry.fetched_at_ms) < ttl;
-                if !force_refresh && (in_cooldown || cache_fresh) {
+                // A forced refresh still honours a provider's rate-limit cooldown.
+                if in_cooldown || (!force_refresh && cache_fresh) {
                     if let Some(cached) = entry.last_result {
                         return (id, None, cached);
                     }

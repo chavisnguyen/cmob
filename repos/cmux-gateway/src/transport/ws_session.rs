@@ -11,7 +11,7 @@ use axum::{
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -165,7 +165,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
     let mut notif_rx = state.notif_tx.subscribe();
     let mut subs: HashMap<String, JoinHandle<()>> = HashMap::new();
     let mut term_subs: HashMap<String, TerminalSubscriptionHandle> = HashMap::new();
-    let mut token_recheck = tokio::time::interval(Duration::from_secs(15));
+    // First tick one period out: the socket just proved itself alive, and an immediate Ping would
+    // land ahead of the bootstrap frames.
+    let recheck_every = Duration::from_secs(15);
+    let mut token_recheck = tokio::time::interval_at(tokio::time::Instant::now() + recheck_every, recheck_every);
+    token_recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_rx = Instant::now();
 
     if let Some(boot) = bootstrap_req.filter(|b| b.workspace_tree)
         && !push_auth_bootstrap(&mut socket, &state, &out_tx, &mut subs, &boot).await
@@ -183,9 +188,17 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
                     send_revoked_close(&mut socket, &session_id).await;
                     break;
                 }
+                // Liveness: browsers answer Ping automatically, even while the page is hidden. A peer that
+                // stayed silent for 3 ticks is gone (phone left the network); drop it so it stops holding a
+                // connection slot and stops suppressing Web Push as a "viewing" device.
+                if last_rx.elapsed() > PEER_SILENCE_LIMIT || !send_timed(&mut socket, Message::Ping(Default::default())).await {
+                    info!("Session {} dropped: peer unresponsive", session_id);
+                    break;
+                }
             }
             incoming = socket.next() => {
                 let Some(Ok(msg)) = incoming else { break };
+                last_rx = Instant::now();
                 if !state.token_valid(&session_token) {
                     send_revoked_close(&mut socket, &session_id).await;
                     break;
@@ -230,19 +243,19 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
                             };
                             if let Some(resp) = inline_response {
                                 let json = serde_json::to_string(&resp).unwrap();
-                                if socket.send(Message::Text(json.into())).await.is_err() {
+                                if !send_timed(&mut socket, Message::Text(json.into())).await {
                                     break;
                                 }
                             }
                         }
                         Err(e) => {
                             let err = JsonRpcResponse::error(None, JsonRpcError::parse_error());
-                            let _ = socket.send(Message::Text(serde_json::to_string(&err).unwrap().into())).await;
+                            let _ = send_timed(&mut socket, Message::Text(serde_json::to_string(&err).unwrap().into())).await;
                             error!("Failed to parse JSON-RPC request: {e}");
                         }
                     },
                     Message::Ping(payload) => {
-                        let _ = socket.send(Message::Pong(payload)).await;
+                        let _ = send_timed(&mut socket, Message::Pong(payload)).await;
                     }
                     Message::Close(_) => {
                         info!("Session {} closed by client", session_id);
@@ -256,7 +269,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
                     send_revoked_close(&mut socket, &session_id).await;
                     break;
                 }
-                if socket.send(Message::Text(frame.into())).await.is_err() {
+                if !send_timed(&mut socket, Message::Text(frame.into())).await {
                     break;
                 }
             }
@@ -268,13 +281,13 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
                 match recv_res {
                     Ok(NotificationBroadcast::Alert { surface_id, frame }) => {
                         if !state.clients.is_session_viewing(&session_id, &surface_id)
-                            && socket.send(Message::Text(frame.into())).await.is_err()
+                            && !send_timed(&mut socket, Message::Text(frame.into())).await
                         {
                             break;
                         }
                     }
                     Ok(NotificationBroadcast::Dismiss { frame, .. }) => {
-                        if socket.send(Message::Text(frame.into())).await.is_err() {
+                        if !send_timed(&mut socket, Message::Text(frame.into())).await {
                             break;
                         }
                     }
@@ -511,4 +524,13 @@ async fn push_auth_bootstrap(
         return socket.send(Message::Text(text.into())).await.is_ok();
     }
     true
+}
+
+/// A peer silent this long (3 missed 15 s pings) is treated as gone.
+const PEER_SILENCE_LIMIT: Duration = Duration::from_secs(50);
+
+/// Sends one frame, giving up on a peer that stopped reading: a stalled client must not freeze its
+/// session loop (and, through `out_tx`, its watchers). `false` means the session should end.
+async fn send_timed(socket: &mut WebSocket, msg: Message) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(10), socket.send(msg)).await, Ok(Ok(())))
 }

@@ -242,9 +242,13 @@ impl CmuxUdsPool {
                 break;
             }
         }
+        // Waiting for a busy slot counts against the same timeout: a stalled cmux must not queue callers forever.
         let mut slot_guard = match guard {
             Some(g) => g,
-            None => self.slots[start_idx].lock().await,
+            None => match timeout(op_timeout, self.slots[start_idx].lock()).await {
+                Ok(g) => g,
+                Err(_) => return Err(UdsCallError::Timeout),
+            },
         };
 
         let raw_line = match timeout(op_timeout, async {

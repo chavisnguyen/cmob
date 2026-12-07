@@ -252,7 +252,10 @@ export function useWtermInstance({
       ]);
       await import("./wtermStyles");
       const core = await GhosttyCore.load({ scrollbackLines: 2000 });
-      if (disposed) return;
+      if (disposed) {
+        core.dispose();
+        return;
+      }
 
       const el = document.createElement("div");
       el.className = "w-full h-full";

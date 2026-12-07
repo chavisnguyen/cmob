@@ -56,6 +56,8 @@ export function SurfaceDetailView({
   desktopChrome,
 }: SurfaceDetailViewProps) {
   const chat = useChatSessionController({ surface, workspace, onRefresh });
+  const { setViewMode } = chat;
+  const openTerminal = useCallback(() => setViewMode("terminal"), [setViewMode]);
 
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
@@ -172,7 +174,7 @@ export function SurfaceDetailView({
                   startupDialog={chat.startupDialog}
                   onAnswerDialog={chat.handleAnswerDialog}
                   onAnswerQuestion={chat.handleAnswerQuestion}
-                  onOpenTerminal={() => chat.setViewMode("terminal")}
+                  onOpenTerminal={openTerminal}
                   hasMoreHistory={chat.hasMoreHistory}
                   isLoadingOlder={chat.loadingOlder}
                   onLoadOlder={chat.handleLoadOlder}

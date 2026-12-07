@@ -4850,3 +4850,63 @@ Method: cargo test (115 pass), clippy (39 style warnings, 0 errors), vp lint, ma
 - `SurfaceDetailView.tsx`: the Chat/Term toggle and the chat view now exist only when `surface.agent` is set or a startup dialog is pending (`chatAvailable`); a plain shell opens straight into the terminal. Before, the toggle was always shown, and Chat on a shell was an empty chat with an agent composer.
 - Verified with the demo gateway and headless Chrome: a tab with `agent: null` shows no Chat button; tabs with a detected agent (`dev server` = Codex, `tests` = Claude) keep it.
 - Caveat: "is an agent" is the gateway's detection (`workspace_tree.rs`: process on the tab's tty, or the tab title via `recognize_standby_agent`). An agent the gateway fails to recognise now shows only the terminal. The agent-created Chat toggle returns by itself once detection succeeds (`prevAgentRef` effect).
+
+## 30A — performance & best-practice review (2026-12-07)
+Four parallel read-only reviewers (gateway hot path, gateway transport, client render, client bundle/PWA) were run, and each finding was re-read before it was fixed. Baseline before: Rust 228 tests, client 211 tests, all passing.
+
+**Fixed (with evidence):**
+- `scanner/opencode_store.rs` `query()`: sqlite3 output larger than about 64 KiB **deadlocked**. The code polled `try_wait()` and read stdout only after exit, so sqlite3 blocked on a full pipe and timed out after 3 s. Both pipes are now drained on helper threads. Test `query_handles_output_larger_than_pipe_buffer`: the old code fails it with "sqlite3 timed out" after 3.01 s; the new code passes in 0.02 s.
+- `scanner/macos_proc.rs` `scan_agent_epochs_by_tty`: the return value of `proc_listallpids` (a **pid count**, as `list_tty_processes` in the same file already treats it) was divided by 4, so only about a quarter of processes were scanned. On a 755-pid machine the agents on 2 of the TTYs were missed.
+- `macos_proc.rs`: added an argv cache keyed by `(pid, start sec, start usec, pbi_comm)`. Start time is fixed for a live pid, and `comm` changes on exec. This drops roughly 41 × 64 KiB `KERN_PROCARGS2` reads per 500 ms dispatcher tick.
+- `notification_dispatcher.rs`: both intervals now use `MissedTickBehavior::Delay`. With the default (Burst), a slow tick was followed by back-to-back catch-up scans.
+- `cmux/uds_client.rs`: waiting for a busy pool slot now counts against the call timeout. Before, a stalled cmux could queue callers forever, including push alert context lookups.
+- `transport/ws_session.rs`:
+  - Server Ping every 15 s; the session drops after 50 s of silence. Browsers answer Pings even while the page is hidden. Before, a phone that left the network stayed registered as "viewing", which suppressed its Web Push, and kept holding one of the 32 connection permits.
+  - Every send in the session loop has a 10 s timeout, so a client that stops reading cannot freeze its session.
+  - The timer's first tick is one period out, so no Ping lands before the bootstrap frames (test `ws_1rtt_auth_bootstrap…`).
+- `main.rs`:
+  - Sets `TCP_NODELAY` through `ListenerExt::tap_io`; axum 0.8 does not set it by default.
+  - Removes `CMUX_GATEWAY_TOKEN` from the environment after `Cli::parse()`, so curl, git, agy and other children do not inherit it.
+- `services/push.rs`: Web Push delivery has a 20 s timeout. web-push 0.11 `IsahcWebPushClient::send` "never times out".
+- `services/usage/mod.rs`: a forced refresh now respects the provider's 429 cooldown.
+- `services/terminal_stream.rs`: the grid content hash streams JSON into the hasher through `serde_json::to_writer`, instead of allocating a String of about 26 KB per field per 150 ms poll.
+- `Cargo.toml`:
+  - `[profile.release]` now sets `lto="thin"`, `codegen-units=1`, `strip=true`. `panic="abort"` is deliberately left out, because spawned tasks rely on unwinding.
+  - Dropped the unused tower-http features `fs` and `trace`.
+- Client render path:
+  - `useChatScrollController.ts`: `getItemKey` and `estimateSize` are wrapped in `useCallback`. virtual-core memoises its measurement pass on `getItemKey`, so the old inline closures re-estimated every turn on every scroll event.
+  - `chatViewModel.ts`: settled turns (not the last turn, no pending send) get their `ChatTimelineItem` from a `WeakMap` keyed by the turn, so memoised rows stop re-rendering on every frame. Covered by the test "settled timeline items".
+  - `transcriptReducer.ts`: when both the previous and the new `active_subagents` / `active_background_tasks` arrays are empty, the previous array is kept. The gateway attaches fresh empty arrays to every frame, which invalidated the view-model memo.
+  - `turnMerge.ts`: removed the `computeTurnDigest` pre-check in `turnsStructurallyEqual`. `eventsEqual` already compares a strict superset of the digest fields.
+  - `useNotificationController.ts`: `onJumpToSurface` is now held in a ref. App passed an inline callback, which re-ran SW registration on every render and brought back the dismissed iOS install banner.
+  - Stable callbacks for `onOpenTerminal` (`SurfaceDetailView.tsx`) and `onSyncMobileViewport` (`RawTerminalView.tsx`). The second one was rebuilding the viewport ResizeObserver on every render.
+  - `useWtermInstance.ts`: a `GhosttyCore` that finishes loading after the surface was switched away is now disposed (WASM leak).
+- Client bundle and PWA:
+  - `useXtermInstance.ts` loads `@xterm/xterm`, the unicode addon and the xterm CSS dynamically. On the default wterm engine, `RawTerminalView` no longer pulls in the xterm chunk: 66.7 KB → 42.1 KB raw, and xterm's 83 KB gzip is no longer downloaded.
+  - `public/sw.js`:
+    - Hashed `/assets/*` are cache-first, with a 300-entry cap.
+    - Navigations are network-first and fall back to the cached shell.
+    - Result: offline launch works, relaunch is instant, and chunks from before a deploy stay loadable.
+  - `main.tsx`: a `vite:preloadError` handler reloads once, guarded by a sessionStorage flag, instead of white-screening.
+  - `tokenVault.ts`: no `cmux_token` cookie is written on a static host (github.io), where it would be sent to every sibling Pages site. The cookie is `Secure` on https.
+  - `wsClient.ts`:
+    - A socket still not connected after 10 s is closed, so the backoff loop retries.
+    - On wake, if no frame arrived for more than 45 s, the client reconnects immediately instead of waiting out a 4 s probe.
+    - The heartbeat probe is skipped when traffic arrived within the last 15 s.
+  - Removed the unused `vite-plugin-pwa` dependency and dead assets (`hero.png`, `react.svg`, `vite.svg`, `public/icons.svg`; grep showed no references).
+
+**Open backlog (verified, not yet fixed):**
+- `scanner/turn_marks.rs:40-80,331-356`: re-reads a 1 MiB tail on every transcript change. Part of this runs on a Tokio worker through `engine.step_in` (`notification_dispatcher.rs:168`). Fix: read backwards in chunks and move the call into `spawn_blocking`.
+- `services/chat_stream.rs:235,257-293`: the idle `max_wait` is 500 ms, and hook-backed sessions are re-resolved on every wake. Fix: raise idle to about 5 s and rely on kqueue.
+- `chat_stream.rs:313-318`: the startup-dialog `read_text` probe runs every 2 s forever. Fix: use `runtime.is_dialog_waiting`.
+- `io/jsonl_window.rs:619-660`: the turn cache grows without bound during long live sessions.
+- `hook_store/mod.rs:505-518`: the hook index is invalidated by every write to `events.jsonl`, and every hit clones it. Fix: `Arc<HookStoreIndex>`.
+- `ws_session.rs:371-420`: terminal input RPCs run concurrently over 4 pooled sockets. Possible reordering across connections is [HYPOTHESIS - UNVERIFIED]. To verify, send 20 rapid single-character `mobile.terminal.input` frames and compare the echo.
+- Client:
+  - `renderGridToAnsi.ts:202-214` rewrites all 500 scrollback rows on every terminal frame. Fix: viewport-only writes when `sbHash` is unchanged.
+  - `taskList.ts:594-671` re-parses every TodoWrite input on every frame.
+  - `CodeFileBody.tsx:107-131`: wrap mode is not virtualised.
+- Security:
+  - The app shares the `chavisnguyen.github.io` origin with the other Pages sites. A custom domain would fix this.
+  - Device tokens can export or import VAPID keys over WS (`push_device.rs:162-178`).
+  - The pre-auth WS permit lets anonymous clients fill all 32 slots (`ws_session.rs:55-58`).

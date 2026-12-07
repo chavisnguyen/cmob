@@ -135,6 +135,7 @@ pub async fn emit_dismiss(state: &AppState, surface_id: &str, tags: &[String]) {
 pub fn spawn_push_dispatcher(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut engine = NotificationEngine::default();
         let mut baseline_done = false;
         let mut ticks: u64 = 0;
@@ -241,6 +242,7 @@ fn terminal_surfaces(tree: &serde_json::Value) -> Vec<(String, String, String)> 
 pub fn spawn_dialog_watcher(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut active_dialogs: HashMap<String, (String, String)> = HashMap::new();
         let mut seq: u64 = 0;
         loop {
