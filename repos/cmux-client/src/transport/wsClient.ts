@@ -42,6 +42,9 @@ export type ConnectionState =
 
 export type EventHandler = (event: string, data: unknown) => void;
 
+/** Longest an RPC waits for an in-progress reconnect before failing with "Gateway unavailable". */
+const RECONNECT_WAIT_MS = 8_000;
+
 export class GatewayWsClient {
   private ws: WebSocket | null = null;
   private token: string;
@@ -469,6 +472,12 @@ export class GatewayWsClient {
     if (isDemoMode()) {
       return handleDemoRpc<T>(method, params, (event, data) => this.dispatchDemoEvent(event, data));
     }
+    // While the client is (re)connecting, an RPC waits for the link instead of failing at once. iOS drops
+    // a backgrounded PWA's socket, so the first keystroke / send after reopening the app used to land in
+    // that gap and surface "Gateway unavailable" + Retry even though the reconnect was seconds away.
+    if (this.currentState !== "connected" && this.isReconnecting()) {
+      await this.waitUntilConnected(Math.min(options?.timeoutMs ?? 10_000, RECONNECT_WAIT_MS));
+    }
     return this.rpcTracker.send<T>(
       this.ws,
       this.currentState === "connected",
@@ -476,6 +485,41 @@ export class GatewayWsClient {
       params,
       options?.timeoutMs,
     );
+  }
+
+  /** A connection attempt is open or scheduled, so a short wait can succeed. */
+  private isReconnecting(): boolean {
+    return (
+      this.shouldReconnect && (this.ws !== null || this.reconnectTimer !== null || this.redeeming)
+    );
+  }
+
+  private waitUntilConnected(timeoutMs: number): Promise<void> {
+    // The user is waiting on this call: skip whatever backoff delay is left and retry now.
+    if (
+      this.reconnectTimer &&
+      (this.currentState === "disconnected" || this.currentState === "error")
+    ) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.connect();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let off: (() => void) | null = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off?.();
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      off = this.onStateChange((state) => {
+        if (state === "connected") done();
+      });
+      if (settled) off();
+    });
   }
 }
 

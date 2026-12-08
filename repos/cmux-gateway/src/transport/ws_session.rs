@@ -125,7 +125,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
             if socket.send(Message::Text(ok_json.into())).await.is_err() {
                 return;
             }
-            info!("Session {} authenticated successfully", session_id);
+            info!("Session {} authenticated successfully ({})", session_id, user_agent.get(..60).unwrap_or(&user_agent));
             (req.token, req.bootstrap)
         }
         Ok(_) => {
@@ -197,7 +197,20 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_agent: Strin
                 }
             }
             incoming = socket.next() => {
-                let Some(Ok(msg)) = incoming else { break };
+                let msg = match incoming {
+                    Some(Ok(msg)) => msg,
+                    // No Close frame: the network dropped or the OS suspended/killed the app (iOS does
+                    // this to backgrounded PWAs). Logged so disconnect reports can be traced.
+                    other => {
+                        info!(
+                            "Session {} dropped without Close frame after {}s idle ({})",
+                            session_id,
+                            last_rx.elapsed().as_secs(),
+                            other.and_then(Result::err).map(|e| e.to_string()).unwrap_or_else(|| "EOF".into()),
+                        );
+                        break;
+                    }
+                };
                 last_rx = Instant::now();
                 if !state.token_valid(&session_token) {
                     send_revoked_close(&mut socket, &session_id).await;

@@ -171,6 +171,35 @@ describe("GatewayWsClient resilience, #token= precedence & pairing history state
     client.disconnect();
   });
 
+  it("an RPC issued while reconnecting waits for the link instead of failing", async () => {
+    localStore.setItem("cmux_token", "tok_live");
+    const client = new GatewayWsClient();
+    client.connect();
+    const sock = MockWebSocket.instances[0];
+
+    const pending = client.call<{ ok: boolean }>("mobile.terminal.input", { text: "a" });
+    await Promise.resolve();
+    expect(sock.sent).toHaveLength(0);
+
+    sock.readyState = MockWebSocket.OPEN;
+    sock.onopen?.();
+    sock.onmessage?.({ data: JSON.stringify({ type: "auth_ok", capabilities: [] }) });
+    await Promise.resolve();
+    await Promise.resolve();
+    const req = JSON.parse(sock.sent[sock.sent.length - 1]);
+    expect(req.method).toBe("mobile.terminal.input");
+    sock.onmessage?.({
+      data: JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }),
+    });
+    await expect(pending).resolves.toEqual({ ok: true });
+    client.disconnect();
+  });
+
+  it("an RPC still fails fast once the client gave up reconnecting", async () => {
+    const client = new GatewayWsClient();
+    await expect(client.call("mobile.host.status")).rejects.toThrow("Gateway unavailable");
+  });
+
   it("reconnects on online / visibilitychange wake even when currentState is error", () => {
     localStore.setItem("cmux_token", "tok_live");
     const client = new GatewayWsClient();

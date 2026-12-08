@@ -4910,3 +4910,19 @@ Four parallel read-only reviewers (gateway hot path, gateway transport, client r
   - The app shares the `chavisnguyen.github.io` origin with the other Pages sites. A custom domain would fix this.
   - Device tokens can export or import VAPID keys over WS (`push_device.rs:162-178`).
   - The pre-auth WS permit lets anonymous clients fill all 32 slots (`ws_session.rs:55-58`).
+
+## 30B — "Gateway unavailable" + Retry after reopening the app (2026-12-08)
+- **Evidence (`~/.cmux/gateway.log`):**
+  - Since the 1.0.6 restart there are no auth errors, no rejected connections, and 0 "peer unresponsive" drops.
+  - New WS sessions start about 2 s after each Web Push (for example, push at 04:50:17, new session at 04:50:19). The user opens the PWA from the notification, and iOS has already closed the backgrounded socket.
+  - The same churn appears on 1.0.5 (2026-12-05 07h: 13 sessions in one hour).
+- **Cause:**
+  - During the 1–3 s reconnect, `wsClient.call()` → `RpcRequestTracker.send` rejected immediately with `Gateway unavailable (code …)` (`wsLifecycle.ts`).
+  - Terminal input, scroll and resize then set the terminal error banner, which shows a Retry button (`useTerminalController.ts`, `RawTerminalView.tsx`).
+- **Fix:**
+  - `wsClient.call()` now waits up to 8 s (`RECONNECT_WAIT_MS`) while a connection attempt is open or scheduled (`isReconnecting`).
+  - It also cuts short any remaining backoff.
+  - Tests: "an RPC issued while reconnecting waits for the link" and "fails fast once the client gave up".
+- **Diagnostics added:**
+  - `ws_session.rs` now logs a session that ends without a Close frame, with its idle time and the error.
+  - The auth log line now includes the first 60 chars of the User-Agent.
