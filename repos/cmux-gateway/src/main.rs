@@ -150,6 +150,11 @@ async fn serve(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
         println!();
     }
 
+    // Warm the usage cache so the first Usage view does not wait on the ~3 s `agy` probe.
+    let usage = app_state.usage_service.clone();
+    tokio::spawn(async move {
+        usage.get_snapshot(false).await;
+    });
     let router = create_router(app_state);
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     cli::write_pid();

@@ -4,6 +4,11 @@ import { wsClient, type ConnectionState } from "../transport/wsClient";
 
 const DEFAULT_POLL_MS = 45_000;
 const TICK_MS = 30_000;
+/** Re-ask this soon when the gateway answered from a stale cache (its `agy` probe takes ~3.5 s). */
+const REFRESHING_RECHECK_MS = 4_000;
+
+/** Last snapshot per host, so reopening the Usage view paints at once instead of a spinner. */
+const lastSnapshotByHost = new Map<string, UsageSnapshot>();
 
 export interface UseUsageSnapshotResult {
   snapshot: UsageSnapshot | null;
@@ -32,18 +37,23 @@ export function useUsageSnapshot({
   pollMs?: number;
   trackAgeTick?: boolean;
 }): UseUsageSnapshotResult {
-  const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(
+    () => lastSnapshotByHost.get(hostKey) ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const inFlightRef = useRef(false);
-  const snapshotRef = useRef<UsageSnapshot | null>(null);
+  const snapshotRef = useRef<UsageSnapshot | null>(snapshot);
+  const hostKeyRef = useRef(hostKey);
 
   useEffect(() => {
-    snapshotRef.current = null;
-    setSnapshot(null);
+    hostKeyRef.current = hostKey;
+    const cached = lastSnapshotByHost.get(hostKey) ?? null;
+    snapshotRef.current = cached;
+    setSnapshot(cached);
     setError(null);
     setUnsupported(false);
   }, [hostKey]);
@@ -63,6 +73,7 @@ export function useUsageSnapshot({
         );
         snapshotRef.current = res;
         setSnapshot(res);
+        lastSnapshotByHost.set(hostKeyRef.current, res);
         setUnsupported(false);
         if (trackAgeTick) setNow(Date.now());
       } catch (err) {
@@ -80,6 +91,14 @@ export function useUsageSnapshot({
     },
     [trackAgeTick],
   );
+
+  // The gateway answered from a stale cache and is refreshing: pick up the fresh numbers shortly
+  // instead of waiting for the next 45 s poll.
+  useEffect(() => {
+    if (!enabled || connState !== "connected" || !snapshot?.refreshing) return;
+    const timer = setTimeout(() => void fetchUsage(false), REFRESHING_RECHECK_MS);
+    return () => clearTimeout(timer);
+  }, [snapshot, enabled, connState, fetchUsage]);
 
   useEffect(() => {
     if (!enabled || connState !== "connected") return;

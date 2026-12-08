@@ -181,3 +181,51 @@ fn prefers_unexpired_claude_oauth_token_over_expired_file_token() {
     );
 }
 
+
+struct SlowProvider {
+    calls: AtomicUsize,
+}
+
+impl UsageProvider for SlowProvider {
+    fn id(&self) -> &'static str {
+        "antigravity"
+    }
+
+    fn cache_ttl_ms(&self) -> u64 {
+        0
+    }
+
+    fn fetch(&self) -> Pin<Box<dyn Future<Output = UsageFetchResult> + Send + '_>> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let now = http::now_ms();
+            UsageFetchResult::ok(ProviderUsage {
+                status: "ok".into(),
+                session: Some(UsageWindow { used_percent: 10, window_minutes: 300, resets_at: None }),
+                ..ProviderUsage::unavailable("antigravity", "Antigravity", now)
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn stale_cache_answers_at_once_and_refreshes_in_background() {
+    let provider = Arc::new(SlowProvider { calls: AtomicUsize::new(0) });
+    let svc = UsageService::with_providers(vec![provider.clone()]);
+
+    // Cold: nothing cached yet, so the first read has to wait for the probe.
+    let first = svc.get_snapshot(false).await;
+    assert!(!first.refreshing);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+
+    // Stale (TTL 0): answered from cache without waiting, one background refresh started.
+    let t = std::time::Instant::now();
+    let second = svc.get_snapshot(false).await;
+    let third = svc.get_snapshot(false).await;
+    assert!(t.elapsed() < std::time::Duration::from_millis(100));
+    assert!(second.refreshing && third.refreshing);
+    assert_eq!(second.providers[0].session.as_ref().unwrap().used_percent, 10);
+    tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2, "single-flight background refresh");
+}

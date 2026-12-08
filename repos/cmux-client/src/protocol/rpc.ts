@@ -135,6 +135,8 @@ export interface ProviderUsage {
 export interface UsageSnapshot {
   providers: ProviderUsage[];
   updated_at: number;
+  /** Served from a stale cache while the gateway refreshes in the background (cmob >= 1.0.8). */
+  refreshing?: boolean;
 }
 
 /** `mobile.chat.readImage` result: one image from a user prompt in the session transcript. */

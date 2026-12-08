@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -103,6 +103,9 @@ impl ProviderUsage {
 pub struct UsageSnapshot {
     pub providers: Vec<ProviderUsage>,
     pub updated_at: u64,
+    /// The data is past its TTL and a background refresh is running: ask again shortly.
+    #[serde(default)]
+    pub refreshing: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +157,7 @@ pub struct UsageService {
     providers: Vec<Arc<dyn UsageProvider>>,
     state: Arc<Mutex<HashMap<&'static str, ProviderCacheEntry>>>,
     refresh_lock: Arc<Mutex<()>>,
+    bg_refreshing: Arc<AtomicBool>,
 }
 
 impl Default for UsageService {
@@ -179,10 +183,66 @@ impl UsageService {
             providers,
             state: Arc::new(Mutex::new(HashMap::new())),
             refresh_lock: Arc::new(Mutex::new(())),
+            bg_refreshing: Arc::new(AtomicBool::new(false)),
         }
     }
 
+    /// Stale-while-revalidate: once every provider has a result, a non-forced read answers from cache
+    /// at once and refreshes in the background. `agy -p /usage` alone takes ~3.4 s, and the client
+    /// polls every 45 s against a 30 s TTL, so waiting on the probe made almost every read slow.
     pub async fn get_snapshot(&self, force_refresh: bool) -> UsageSnapshot {
+        if !force_refresh && let Some(snap) = self.cached_snapshot().await {
+            if snap.refreshing {
+                self.spawn_background_refresh();
+            }
+            return snap;
+        }
+        self.refresh_snapshot(force_refresh).await
+    }
+
+    /// `None` until every provider has produced a result once.
+    async fn cached_snapshot(&self) -> Option<UsageSnapshot> {
+        let now = http::now_ms();
+        let state = self.state.lock().await;
+        let mut providers = Vec::new();
+        let mut stale = false;
+        let mut oldest = now;
+        for provider in &self.providers {
+            let entry = state.get(provider.id())?;
+            let last = entry.last_result.as_ref()?;
+            let fresh = now < entry.retry_after_until_ms
+                || now.saturating_sub(entry.fetched_at_ms) < provider.cache_ttl_ms();
+            stale |= !fresh;
+            oldest = oldest.min(entry.fetched_at_ms);
+            if last.has_data() || last.status == "error" {
+                providers.push(last.clone());
+            }
+        }
+        Some(UsageSnapshot {
+            providers,
+            updated_at: oldest,
+            refreshing: stale,
+        })
+    }
+
+    fn spawn_background_refresh(&self) {
+        if self.bg_refreshing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        struct ClearOnDrop(Arc<AtomicBool>);
+        impl Drop for ClearOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let svc = self.clone();
+        tokio::spawn(async move {
+            let _clear = ClearOnDrop(svc.bg_refreshing.clone());
+            svc.refresh_snapshot(false).await;
+        });
+    }
+
+    async fn refresh_snapshot(&self, force_refresh: bool) -> UsageSnapshot {
         // Single-flight refresh lock so concurrent tabs/clients do not spawn duplicate CLI/API probes.
         let _refresh_guard = self.refresh_lock.lock().await;
         let now = http::now_ms();
@@ -261,6 +321,7 @@ impl UsageService {
         UsageSnapshot {
             providers: visible,
             updated_at: finished_at,
+            refreshing: false,
         }
     }
 }

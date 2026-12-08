@@ -4926,3 +4926,27 @@ Four parallel read-only reviewers (gateway hot path, gateway transport, client r
 - **Diagnostics added:**
   - `ws_session.rs` now logs a session that ends without a Close frame, with its idle time and the error.
   - The auth log line now includes the first 60 chars of the User-Agent.
+
+## 30C — slow Usage view (2026-12-08)
+**Measured (live gateway, `mobile.usage.get` over WS):**
+- An uncached read took about 3.5 s; a cached read took 0 ms.
+- Per probe:
+  - `agy -p /usage --output-format json` (agy 1.5.26): 3.33 s and 3.46 s.
+  - Claude OAuth usage API round trip: about 0.4 s.
+  - Keychain lookup: 0.02 s.
+
+**Cause:**
+- `UsageService::get_snapshot` joins all providers, so the agy CLI gates every response.
+- The cache TTL is 30 s, but the client polls every 45 s (`useUsageSnapshot.ts`), so nearly every poll missed the cache.
+- The client also reset its snapshot to `null` on every mount, so opening the Usage view showed a spinner.
+
+**Fix:**
+- Stale-while-revalidate in `services/usage/mod.rs`:
+  - Once every provider has a result, a non-forced read answers from cache at once.
+  - When the cache is past its TTL, the response sets `refreshing: true` and starts a single-flight background refresh. An `AtomicBool` with a drop guard keeps it to one refresh at a time.
+- `main.rs` warms the cache at startup.
+- Client:
+  - Keeps the last snapshot per host in a module-level map, so a remount paints immediately.
+  - Re-asks 4 s later when it sees `refreshing`.
+
+**Verified:** on the new build at port 18088, reads take 0 ms at 6 s after start, again after the 30 s TTL expires, and 5 s later. Covered by test `stale_cache_answers_at_once_and_refreshes_in_background`.
