@@ -68,6 +68,8 @@ export async function fetchChatImageDataUrl(params: {
 export function readWorkspaceOrMarkdownFile(params: {
   surfaceId?: string;
   workspaceId?: string;
+  /** Agent session whose cwd relative chat paths are resolved against first. */
+  sessionId?: string;
   path?: string;
   sinceMtimeMs: number | null;
 }): Promise<FileReadResult> {
@@ -81,6 +83,7 @@ export function readWorkspaceOrMarkdownFile(params: {
   }
   return wsClient.call<FileReadResult>(RPC_METHODS.FILE_READ, {
     workspace_id: params.workspaceId,
+    ...(params.sessionId ? { session_id: params.sessionId } : {}),
     path: params.path,
     ...since,
   });

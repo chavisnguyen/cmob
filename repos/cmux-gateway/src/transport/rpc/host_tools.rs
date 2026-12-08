@@ -100,9 +100,27 @@ pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<Json
                 Ok(d) => d,
                 Err(e) => return Some(JsonRpcResponse::error(Some(req.id.clone()), e)),
             };
+            // Agents print paths relative to their own cwd, which can differ from the workspace
+            // directory cmux reports (the focused terminal's cwd). Try the session cwd first.
+            let session_cwd = match req.params.get("session_id").and_then(|v| v.as_str()) {
+                Some(sid) if !sid.is_empty() => {
+                    crate::services::workspace_service::WorkspaceService::lookup_session_cwd(sid)
+                        .await
+                        .flatten()
+                        .map(std::path::PathBuf::from)
+                }
+                _ => None,
+            };
             let path = path.to_string();
             let read = tokio::task::spawn_blocking(move || {
-                crate::services::file_read::read_workspace_file(&dir, &path, since)
+                use crate::services::file_read::{read_workspace_file, FileReadError};
+                if let Some(cwd) = session_cwd.filter(|c| *c != dir) {
+                    match read_workspace_file(&cwd, &path, since) {
+                        Err(FileReadError::NotFound | FileReadError::OutsideWorkspace) => {}
+                        other => return other,
+                    }
+                }
+                read_workspace_file(&dir, &path, since)
             })
             .await;
             match read {

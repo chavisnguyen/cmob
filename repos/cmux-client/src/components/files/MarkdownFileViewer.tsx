@@ -34,10 +34,12 @@ export function MarkdownFileViewer({
   initialPath,
   initialLine,
   surfaceId,
+  sessionId,
   inline = false,
   onClose,
 }: {
   workspaceId: string;
+  sessionId?: string;
   initialPath?: string;
   initialLine?: number;
   surfaceId?: string;
@@ -69,6 +71,7 @@ export function MarkdownFileViewer({
         const res = await readWorkspaceOrMarkdownFile({
           surfaceId,
           workspaceId,
+          sessionId,
           path: path ?? undefined,
           sinceMtimeMs,
         });
@@ -82,7 +85,7 @@ export function MarkdownFileViewer({
         setLoading(false);
       }
     },
-    [workspaceId, surfaceId, path],
+    [workspaceId, surfaceId, sessionId, path],
   );
 
   useEffect(() => {

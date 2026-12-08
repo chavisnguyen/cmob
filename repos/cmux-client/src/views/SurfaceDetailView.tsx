@@ -231,6 +231,7 @@ export function SurfaceDetailView({
         <Suspense fallback={null}>
           <LazyMarkdownFileViewer
             workspaceId={workspace.id}
+            sessionId={agentSessionId}
             initialPath={openFile.path}
             initialLine={openFile.line}
             onClose={() => setOpenFile(null)}

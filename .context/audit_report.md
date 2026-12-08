@@ -4950,3 +4950,10 @@ Four parallel read-only reviewers (gateway hot path, gateway transport, client r
   - Re-asks 4 s later when it sees `refreshing`.
 
 **Verified:** on the new build at port 18088, reads take 0 ms at 6 s after start, again after the 30 s TTL expires, and 5 s later. Covered by test `stale_cache_answers_at_once_and_refreshes_in_background`.
+
+## 30D. Chat file links: "File not found in this workspace" (2026-12-08)
+
+- Symptom: tapping `work/2026-12-08-sprint-demo/README.md` in a Claude chat (Matchmove workspace) opened the viewer with "File not found in this workspace."
+- Root cause: `mobile.file.read` joined relative paths onto the workspace `current_directory` from cmux `workspace.list` (`repos/cmux-gateway/src/services/workspace_service.rs:46-69`), which is the focused terminal's cwd (`.../sun/matchmove/local`). The agent prints paths relative to its own session cwd (`.../sun/matchmove`, from `~/.cmuxterm/claude-hook-sessions.json`). The file actually lives at `.../sun/matchmove/work/...`.
+- Fix: the client sends `session_id` (`surface.agent.session_id`) with `mobile.file.read` (`repos/cmux-client/src/views/SurfaceDetailView.tsx`, `MarkdownFileViewer.tsx`, `state/gatewayActions.ts`). The gateway resolves against `WorkspaceService::lookup_session_cwd` first and falls back to the workspace directory on NotFound/OutsideWorkspace (`repos/cmux-gateway/src/transport/rpc/host_tools.rs`, METHOD_FILE_READ). The containment check still applies, with the session cwd as the root.
+- Verified against a live gateway on port 18088: without `session_id` → "File not found in this workspace."; with session `11e4f6fb-…` → OK, 7707 bytes.
