@@ -438,70 +438,57 @@ function buildActiveBackgroundWork(
     return null;
   }
 
-  const byKey = new Map<string, { item: UnifiedWorkItem; turnIdx: number }>();
+  const byKey = new Map<string, UnifiedWorkItem>();
 
   for (const a of activeSubagents) {
     byKey.set(`agent:${a.id}`, {
-      turnIdx: -1,
-      item: {
-        id: a.id,
-        kind: "agent",
-        label: a.label || a.id,
-        state: a.state,
-        tokens: a.tokens,
-        startedAt: a.started_at,
-        settledAt: a.settled_at,
-      },
+      id: a.id,
+      kind: "agent",
+      label: a.label || a.id,
+      state: a.state,
+      tokens: a.tokens,
+      startedAt: a.started_at,
+      settledAt: a.settled_at,
     });
   }
   for (const task of activeBackgroundTasks) {
     byKey.set(`bg:${task.id}`, {
-      turnIdx: -1,
-      item: {
-        id: task.id,
-        kind: task.kind,
-        label: task.label || task.id,
-        state: task.state,
-        summary: task.summary,
-        tokens: task.tokens,
-        startedAt: task.started_at,
-        settledAt: task.settled_at,
-      },
+      id: task.id,
+      kind: task.kind,
+      label: task.label || task.id,
+      state: task.state,
+      summary: task.summary,
+      tokens: task.tokens,
+      startedAt: task.started_at,
+      settledAt: task.settled_at,
     });
   }
 
-  for (let tIdx = 0; tIdx < turns.length; tIdx++) {
-    const turn = turns[tIdx];
+  for (const turn of turns) {
     for (const ev of turn.events) {
       if (ev.kind === "subagents") {
         for (const a of ev.agents) {
           byKey.set(`agent:${a.id}`, {
-            turnIdx: tIdx,
-            item: {
-              id: a.id,
-              kind: "agent",
-              label: a.label || a.id,
-              state: a.state,
-              tokens: a.tokens,
-              startedAt: a.started_at ?? turn.timestamp,
-              settledAt: a.settled_at,
-            },
+            id: a.id,
+            kind: "agent",
+            label: a.label || a.id,
+            state: a.state,
+            tokens: a.tokens,
+            startedAt: a.started_at ?? turn.timestamp,
+            settledAt: a.settled_at,
           });
         }
       } else if (ev.kind === "background-tasks") {
         for (const task of ev.tasks) {
           byKey.set(`bg:${task.id}`, {
-            turnIdx: tIdx,
-            item: {
-              id: task.id,
-              kind: task.kind,
-              label: task.label || task.id,
-              state: task.state,
-              summary: task.summary,
-              tokens: task.tokens,
-              startedAt: task.started_at ?? turn.timestamp,
-              settledAt: task.settled_at,
-            },
+            id: task.id,
+            kind: task.kind,
+            label: task.label || task.id,
+            state: task.state,
+            summary: task.summary,
+            tokens: task.tokens,
+            startedAt: task.started_at ?? turn.timestamp,
+            settledAt: task.settled_at,
           });
         }
       }
@@ -510,19 +497,12 @@ function buildActiveBackgroundWork(
 
   if (byKey.size === 0) return null;
 
-  const allEntries = Array.from(byKey.values());
-  const hasAnyLive = allEntries.some((e) => isWorkingState(e.item.state));
-  if (!hasAnyLive) return null;
-
-  // Keep siblings from the same turn visible alongside any still-working item so progress like
-  // "2 subagents — 1 working, 1 done" reads coherently while in flight, then auto-hide the entire
-  // strip immediately once all subagents and background jobs finish.
-  const liveTurns = new Set(
-    allEntries.filter((e) => isWorkingState(e.item.state)).map((e) => e.turnIdx),
-  );
-  const visibleItems = allEntries
-    .filter((e) => isWorkingState(e.item.state) || liveTurns.has(e.turnIdx))
-    .map((e) => e.item);
+  const visibleItems = Array.from(byKey.values())
+    .filter((item) => isWorkingState(item.state))
+    .sort((a, b) => {
+      const startDelta = (a.startedAt ?? 0) - (b.startedAt ?? 0);
+      return startDelta !== 0 ? startDelta : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
 
   if (visibleItems.length === 0) return null;
 
@@ -534,10 +514,7 @@ function buildActiveBackgroundWork(
     }
   }
 
-  const workingCount = visibleItems.filter((i) => i.state === "working").length;
-  const doneCount = visibleItems.filter((i) => i.state === "completed").length;
-  const failedCount = visibleItems.filter((i) => i.state === "failed").length;
-  const stoppedCount = visibleItems.filter((i) => i.state === "stopped").length;
+  const workingCount = visibleItems.length;
 
   const segments: BackgroundWorkHeaderSegment[] =
     groups.length <= 3
@@ -550,40 +527,23 @@ function buildActiveBackgroundWork(
         }))
       : [{ kind: null, text: `${visibleItems.length} background tasks` }];
 
-  const statusParts: string[] = [];
-  if (workingCount > 0) {
-    statusParts.push(visibleItems.length === 1 ? "running" : `${workingCount} working`);
-  }
-  if (failedCount > 0) {
-    statusParts.push(visibleItems.length === 1 ? "failed" : `${failedCount} failed`);
-  }
-  if (doneCount > 0) {
-    statusParts.push(visibleItems.length === 1 ? "done" : `${doneCount} done`);
-  }
-  if (stoppedCount > 0) {
-    statusParts.push(visibleItems.length === 1 ? "stopped" : `${stoppedCount} stopped`);
-  }
+  const detail =
+    groups.length > 1 ? null : visibleItems.length === 1 ? "running" : `${workingCount} working`;
 
   const startedCandidates = visibleItems
     .map((i) => i.startedAt)
     .filter((t): t is number => typeof t === "number" && t > 0);
   const clockStartedAt = startedCandidates.length > 0 ? Math.min(...startedCandidates) : null;
 
-  const settledCandidates = visibleItems
-    .map((i) => i.settledAt)
-    .filter((t): t is number => typeof t === "number" && t > 0);
-  const settledAt =
-    workingCount === 0 && settledCandidates.length > 0 ? Math.max(...settledCandidates) : null;
-
   return {
     groups,
     segments,
-    detail: statusParts.length > 0 ? statusParts.join(", ") : null,
-    hasLiveWork: workingCount > 0,
+    detail,
+    hasLiveWork: true,
     totalCount: visibleItems.length,
     workingCount,
     clockStartedAt,
-    settledAt,
+    settledAt: null,
   };
 }
 

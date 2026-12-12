@@ -167,6 +167,9 @@ describe("multi-agent taskList & background work normalization", () => {
     expect(derived.dockedTaskList?.tasks).toHaveLength(2);
     expect(derived.backgroundWork?.hasLiveWork).toBe(true);
     expect(derived.backgroundWork?.groups).toHaveLength(2);
+    // Settled/completed siblings are excluded from the dock strip (Orca parity: running work only)
+    expect(derived.backgroundWork?.totalCount).toBe(2);
+    expect(derived.backgroundWork?.groups[0].items.map((i) => i.id)).toEqual(["a-1"]);
 
     const trayHtml = renderToStaticMarkup(
       <MobileNativeChatComposerTray
@@ -179,7 +182,8 @@ describe("multi-agent taskList & background work normalization", () => {
     expect(trayHtml).toContain("Step B");
     expect(trayHtml).toContain("1/2");
     expect(trayHtml).toContain('data-testid="background-tasks-strip"');
-    expect(trayHtml).toContain("2 subagents");
+    expect(trayHtml).toContain("1 subagent");
+    expect(trayHtml).not.toContain("UI Verifier");
     expect(trayHtml).toContain("1 shell job");
 
     const bgCardHtml = renderToStaticMarkup(
