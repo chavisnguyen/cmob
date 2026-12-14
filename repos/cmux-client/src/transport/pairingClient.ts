@@ -142,9 +142,11 @@ export function resolveInitialPairingState(): InitialPairingResolution {
     const hosts = loadHosts(localStorage);
     const activeHost: SavedHost | undefined =
       (activeId ? hosts.find((h) => h.id === activeId) : undefined) ?? hosts[0];
+    const sameOrigin = !isStaticHostOrigin(window.location)
+      ? sameOriginEndpoint(window.location)
+      : "";
 
     if (hasSameOriginOffer) {
-      const sameOrigin = sameOriginEndpoint(window.location);
       const matchingSaved = hosts.find((h) => h.endpoint === sameOrigin);
       if (matchingSaved) {
         hostNameHint = matchingSaved.name;
@@ -156,20 +158,22 @@ export function resolveInitialPairingState(): InitialPairingResolution {
           fallbackTokens.push(matchingSaved.token);
         }
       }
-    } else if (!endpoint && activeHost) {
-      const sameOrigin = !isStaticHostOrigin(window.location)
-        ? sameOriginEndpoint(window.location)
-        : "";
-      endpoint = activeHost.endpoint === sameOrigin ? null : activeHost.endpoint;
-      hostNameHint = activeHost.name;
-      if (endpoint || !token) {
-        token = activeHost.token;
-      } else if (
-        activeHost.token &&
-        activeHost.token !== token &&
-        !fallbackTokens.includes(activeHost.token)
-      ) {
-        fallbackTokens.push(activeHost.token);
+    } else {
+      if (!endpoint && activeHost) {
+        endpoint = activeHost.endpoint === sameOrigin ? null : activeHost.endpoint;
+      }
+      const targetEndpoint = endpoint ?? sameOrigin;
+      const matchingHost =
+        (targetEndpoint ? hosts.find((h) => h.endpoint === targetEndpoint) : undefined) ??
+        (!endpoint ? activeHost : undefined);
+      if (matchingHost) {
+        hostNameHint = matchingHost.name;
+        if (matchingHost.token) {
+          if (token && token !== matchingHost.token && !fallbackTokens.includes(token)) {
+            fallbackTokens.unshift(token);
+          }
+          token = matchingHost.token;
+        }
       }
     }
   } catch {

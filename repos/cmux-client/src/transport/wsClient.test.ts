@@ -79,6 +79,7 @@ describe("GatewayWsClient resilience, #token= precedence & pairing history state
     (globalThis as Record<string, unknown>).localStorage = localStore;
     (globalThis as Record<string, unknown>).sessionStorage = sessionStore;
     (globalThis as Record<string, unknown>).WebSocket = MockWebSocket;
+    localStore.setItem("cmux_hosts", "[]");
 
     let currentHistoryState: unknown = { cmuxView: "detail" };
     const locationObj = {
@@ -168,6 +169,33 @@ describe("GatewayWsClient resilience, #token= precedence & pairing history state
     sock.readyState = MockWebSocket.OPEN;
     sock.onopen?.();
     expect(JSON.parse(sock.sent[0])).toEqual({ type: "auth", token: "FRESH_URL_TOKEN" });
+    client.disconnect();
+  });
+
+  it("prefers saved host token from cmux_hosts over stale cmux_token when endpoint is stored", () => {
+    upsertHost(localStore, {
+      endpoint: "wss://mac.tailnet.ts.net/ws",
+      token: "VALID_HOST_A_TOKEN",
+      name: "MacBook",
+    });
+    upsertHost(localStore, {
+      endpoint: "wss://other.tailnet.ts.net/ws",
+      token: "OTHER_HOST_B_TOKEN",
+      name: "Other",
+    });
+    localStore.setItem("cmux_endpoint", "wss://mac.tailnet.ts.net/ws");
+    localStore.setItem("cmux_token", "OTHER_HOST_B_TOKEN");
+
+    const client = new GatewayWsClient();
+    expect(client.getEndpoint()).toBe("wss://mac.tailnet.ts.net/ws");
+    expect(client.getToken()).toBe("VALID_HOST_A_TOKEN");
+
+    client.connect();
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const sock = MockWebSocket.instances[0];
+    sock.readyState = MockWebSocket.OPEN;
+    sock.onopen?.();
+    expect(JSON.parse(sock.sent[0])).toEqual({ type: "auth", token: "VALID_HOST_A_TOKEN" });
     client.disconnect();
   });
 
