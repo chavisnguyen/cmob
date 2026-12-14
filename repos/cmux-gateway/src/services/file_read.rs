@@ -63,6 +63,7 @@ pub struct FileRead {
 pub enum FileReadError {
     InvalidPath,
     NotFound,
+    Ambiguous { name: String, matches: Vec<String> },
     OutsideWorkspace,
     UnsupportedType,
     BinaryFile,
@@ -75,6 +76,14 @@ impl FileReadError {
         match self {
             Self::InvalidPath => "Invalid file path.".into(),
             Self::NotFound => "File not found in this workspace.".into(),
+            Self::Ambiguous { name, matches } => format!(
+                "Multiple files named \"{name}\" found in this workspace:\n{}",
+                matches
+                    .iter()
+                    .map(|m| format!("- {m}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
             Self::OutsideWorkspace => "File is outside this workspace.".into(),
             Self::UnsupportedType => "This file type cannot be opened in the text viewer.".into(),
             Self::BinaryFile => "Binary files cannot be opened in the text viewer.".into(),
@@ -124,6 +133,98 @@ fn is_workspace_text_file(path: &Path) -> bool {
         })
 }
 
+const SKIP_SEARCH_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".next",
+    ".turbo",
+    ".venv",
+    "__pycache__",
+    ".cache",
+    "build",
+    "out",
+];
+const MAX_SEARCH_DEPTH: usize = 8;
+const MAX_SEARCH_ENTRIES: usize = 5_000;
+const MAX_AMBIGUOUS_MATCHES: usize = 20;
+
+fn is_bare_searchable_filename(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw != "."
+        && raw != ".."
+        && !raw.starts_with('~')
+        && !raw.contains('/')
+        && !raw.contains('\\')
+        && is_workspace_text_file(Path::new(raw))
+}
+
+/// Walks `root_canon` for an exact filename match. Returns `Ok(Some((canon, rel)))` when unique,
+/// `Ok(None)` when absent, or `Err(sorted_rel_paths)` when 2+ matches exist.
+fn find_workspace_file_by_name(
+    root_canon: &Path,
+    filename: &str,
+) -> Result<Option<(PathBuf, String)>, Vec<String>> {
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root_canon.to_path_buf(), 0)];
+    let mut visited = 0usize;
+    let mut found: Vec<(PathBuf, String)> = Vec::new();
+
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_SEARCH_ENTRIES {
+                break;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if ft.is_dir() {
+                if depth < MAX_SEARCH_DEPTH && !SKIP_SEARCH_DIRS.contains(&name_str) {
+                    stack.push((entry.path(), depth + 1));
+                }
+                continue;
+            }
+            if ft.is_file() && name_str == filename {
+                let path = entry.path();
+                if let Ok(canon) = path.canonicalize()
+                    && canon.starts_with(root_canon)
+                {
+                    let rel = canon
+                        .strip_prefix(root_canon)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| name_str.to_string());
+                    found.push((canon, rel));
+                }
+            }
+        }
+        if visited > MAX_SEARCH_ENTRIES {
+            break;
+        }
+    }
+
+    match found.len() {
+        0 => Ok(None),
+        1 => Ok(found.into_iter().next()),
+        _ => {
+            let mut rels: Vec<String> = found.into_iter().map(|(_, rel)| rel).collect();
+            rels.sort();
+            rels.truncate(MAX_AMBIGUOUS_MATCHES);
+            Err(rels)
+        }
+    }
+}
+
 /// Resolves `raw` (relative to `root`, absolute, `~/...`, or `file://`) and reads it if allowed.
 pub fn read_workspace_file(
     root: &Path,
@@ -159,10 +260,27 @@ pub fn read_workspace_file_with_allowlist(
     };
 
     let root_canon = root.canonicalize().map_err(|e| FileReadError::Io(e.to_string()))?;
-    let canon = joined.canonicalize().map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => FileReadError::NotFound,
-        _ => FileReadError::Io(e.to_string()),
-    })?;
+    let canon = match joined.canonicalize() {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if is_bare_searchable_filename(raw) {
+                match find_workspace_file_by_name(&root_canon, raw) {
+                    Ok(Some((found_canon, rel_path))) => {
+                        return read_checked_file(&found_canon, rel_path, since_mtime_ms);
+                    }
+                    Ok(None) => return Err(FileReadError::NotFound),
+                    Err(matches) => {
+                        return Err(FileReadError::Ambiguous {
+                            name: raw.to_string(),
+                            matches,
+                        });
+                    }
+                }
+            }
+            return Err(FileReadError::NotFound);
+        }
+        Err(e) => return Err(FileReadError::Io(e.to_string())),
+    };
 
     // `canonicalize` resolved `..` and symlinks, so a prefix check is a real containment check.
     if canon.starts_with(&root_canon) {
@@ -451,5 +569,38 @@ mod tests {
         assert_eq!(r.size, MAX_BYTES + 10);
         let again = read_workspace_file(&root, "big.MD", Some(r.mtime_ms)).unwrap();
         assert!(again.unchanged && again.content.is_empty());
+    }
+
+    #[test]
+    fn resolves_unique_bare_filename_in_subdir_and_reports_ambiguous() {
+        let root = scratch();
+        std::fs::create_dir_all(root.join("work/2026-12-08-sprint-demo")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            root.join("work/2026-12-08-sprint-demo/demo-uat.md"),
+            "# UAT\n",
+        )
+        .unwrap();
+        // Ignored dirs must not create false ambiguity.
+        std::fs::write(root.join("node_modules/pkg/demo-uat.md"), "ignored").unwrap();
+
+        let unique = read_workspace_file(&root, "demo-uat.md", None).unwrap();
+        assert_eq!(unique.path, "work/2026-12-08-sprint-demo/demo-uat.md");
+        assert_eq!(unique.content, "# UAT\n");
+
+        // Multiple matches outside ignored dirs must return Ambiguous instead of guessing.
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("apps/web")).unwrap();
+        std::fs::write(root.join("docs/README.md"), "a").unwrap();
+        std::fs::write(root.join("apps/web/README.md"), "b").unwrap();
+
+        let err = read_workspace_file(&root, "README.md", None).unwrap_err();
+        assert_eq!(
+            err,
+            FileReadError::Ambiguous {
+                name: "README.md".into(),
+                matches: vec!["apps/web/README.md".into(), "docs/README.md".into()],
+            }
+        );
     }
 }

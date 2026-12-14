@@ -136,6 +136,16 @@ export function MarkdownFileViewer({
     }
   };
 
+  const ambiguousMatches = useMemo(() => {
+    if (!error || !error.startsWith("Multiple files named ")) return null;
+    const paths = error
+      .split("\n")
+      .slice(1)
+      .map((line) => (line.startsWith("- ") ? line.slice(2).trim() : ""))
+      .filter(Boolean);
+    return paths.length > 0 ? paths : null;
+  }, [error]);
+
   const panel = (
     <>
       <header className="flex items-center gap-1 px-2 h-[44px] bg-sidebar border-b border-line shrink-0 pt-[env(safe-area-inset-top,0px)] box-content">
@@ -232,10 +242,33 @@ export function MarkdownFileViewer({
             <span className="text-[12.5px]">Opening…</span>
           </div>
         )}
-        {error && (
-          <div className="m-4 rounded-lg bg-status-err/10 border border-status-err/25 px-3 py-2 text-[12.5px] text-status-err">
-            {error}
+        {error && ambiguousMatches ? (
+          <div className="m-4 space-y-2">
+            <div className="rounded-lg bg-status-wait/10 border border-status-wait/25 px-3 py-2 text-[12.5px] text-status-wait">
+              Multiple matching files found — pick one to open:
+            </div>
+            <div className="rounded-lg border border-line bg-surface divide-y divide-line overflow-hidden">
+              {ambiguousMatches.map((candidate) => (
+                <button
+                  key={candidate}
+                  type="button"
+                  onClick={() =>
+                    setStack((s) => [...s.slice(0, -1), { path: candidate, line: current.line }])
+                  }
+                  className="w-full text-left px-3 py-2 text-[12px] font-mono text-fg hover:bg-raised active:bg-raised flex items-center gap-2 transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span className="truncate">{candidate}</span>
+                </button>
+              ))}
+            </div>
           </div>
+        ) : (
+          error && (
+            <div className="m-4 rounded-lg bg-status-err/10 border border-status-err/25 px-3 py-2 text-[12.5px] text-status-err">
+              {error}
+            </div>
+          )
         )}
         {file && (
           <ChatFileLinkContext.Provider value={openLinked}>
