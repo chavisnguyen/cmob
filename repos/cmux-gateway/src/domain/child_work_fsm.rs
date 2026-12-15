@@ -237,22 +237,24 @@ pub fn reconcile_subagent(
                 return;
             }
             // In current epoch, if child artifact is Quiet/Missing and parent session is idle/moved on:
+            let age_ms = entry
+                .started_at
+                .map(|s| ctx.now_ms.saturating_sub(s))
+                .unwrap_or(u64::MAX);
+            let moved_on_stale = ctx.has_later_turn
+                && (matches!(artifact, ChildArtifactEvidence::Quiet { .. })
+                    || (matches!(artifact, ChildArtifactEvidence::Missing)
+                        && age_ms > STALE_CHILD_WORK_MS));
             if matches!(
                 artifact,
                 ChildArtifactEvidence::Quiet { .. } | ChildArtifactEvidence::Missing
-            ) && (!ctx.session_working || ctx.is_historical_page)
-            {
-                let age_ms = entry
-                    .started_at
-                    .map(|s| ctx.now_ms.saturating_sub(s))
-                    .unwrap_or(u64::MAX);
-                if matches!(artifact, ChildArtifactEvidence::Quiet { .. })
+            ) && (!ctx.session_working || ctx.is_historical_page || moved_on_stale)
+                && (matches!(artifact, ChildArtifactEvidence::Quiet { .. })
                     || age_ms > CHILD_ARTIFACT_QUIET_MS
-                    || ctx.is_historical_page
-                {
-                    entry.state = SubagentState::Unverifiable;
-                    entry.settled_at = settle_timestamp(entry.started_at, artifact, ctx);
-                }
+                    || ctx.is_historical_page)
+            {
+                entry.state = SubagentState::Unverifiable;
+                entry.settled_at = settle_timestamp(entry.started_at, artifact, ctx);
             }
         }
         SurfaceRunEpoch::RemoteOrUnknown => {
@@ -317,8 +319,23 @@ pub fn reconcile_bg_task(
             }
 
             // Current OS epoch: if `has_live_children` is true (e.g. `IsDaemon: true` dev server on child PTY),
-            // NEVER mark it dead even if its log has been quiet for hours across many turns!
+            // NEVER kill `Monitor` daemons even if logs are quiet across many turns. Non-daemon tasks
+            // (e.g. `Command` shell jobs) still settle once a later turn has started and their artifact
+            // is quiet or missing beyond `STALE_CHILD_WORK_MS`, so a single live child doesn't pin old jobs.
             if has_live_children {
+                if entry.kind != BackgroundTaskKind::Monitor && ctx.has_later_turn {
+                    let age_ms = entry
+                        .started_at
+                        .map(|s| ctx.now_ms.saturating_sub(s))
+                        .unwrap_or(u64::MAX);
+                    if matches!(artifact, ChildArtifactEvidence::Quiet { .. })
+                        || (matches!(artifact, ChildArtifactEvidence::Missing)
+                            && age_ms > STALE_CHILD_WORK_MS)
+                    {
+                        entry.state = SubagentState::Unverifiable;
+                        entry.settled_at = settle_timestamp(entry.started_at, artifact, ctx);
+                    }
+                }
                 return;
             }
 
@@ -620,5 +637,46 @@ mod tests {
         reconcile_bg_task(&mut stale, &stale_ctx, ChildArtifactEvidence::Missing);
         assert_eq!(stale.state, SubagentState::Unverifiable);
         assert_eq!(stale.settled_at, None);
+    }
+
+    #[test]
+    fn settles_stale_prior_turn_subagent_and_command_even_while_new_turn_has_live_children() {
+        let ctx = ChildReconcileContext {
+            now_ms: 70_000_000,
+            epoch: SurfaceRunEpoch::LocalAgentAlive {
+                pid: 4242,
+                start_ms: 1_000_000,
+                has_live_children: true,
+            },
+            session_working: true,
+            has_later_turn: true,
+            next_turn_ts_ms: Some(15_000_000),
+            is_historical_page: false,
+        };
+
+        let mut old_subagent = SubagentEntry {
+            id: "old-sub".into(),
+            label: "Old Subagent".into(),
+            state: SubagentState::Working,
+            tokens: None,
+            started_at: Some(5_000_000),
+            settled_at: None,
+        };
+        reconcile_subagent(
+            "claude-subagents",
+            &mut old_subagent,
+            &ctx,
+            ChildArtifactEvidence::Quiet {
+                last_modified_ms: Some(5_030_000),
+                tokens: None,
+            },
+        );
+        assert_eq!(old_subagent.state, SubagentState::Unverifiable);
+        assert_eq!(old_subagent.settled_at, Some(5_030_000));
+
+        let mut old_cmd = bg_entry("old-cmd", BackgroundTaskKind::Command, Some(5_000_000));
+        reconcile_bg_task(&mut old_cmd, &ctx, ChildArtifactEvidence::Missing);
+        assert_eq!(old_cmd.state, SubagentState::Unverifiable);
+        assert_eq!(old_cmd.settled_at, None);
     }
 }

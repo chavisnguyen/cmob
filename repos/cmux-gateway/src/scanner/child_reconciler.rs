@@ -694,10 +694,9 @@ pub fn reconcile_session_child_work(
     );
 }
 
-/// Extracts currently-active subagent groups (preserving sibling entries within any turn whose
-/// group contains at least one `Working` subagent) and active `Working` background tasks across
-/// reconciled turns so live UI trays reflect long-running child work even when its spawning turn
-/// predates the `max_turns` tail page.
+/// Extracts currently-working subagents and background tasks across reconciled turns so live UI
+/// trays reflect long-running child work even when its spawning turn predates the `max_turns`
+/// tail page, without pulling settled siblings into the live tray count.
 pub fn extract_active_child_work(
     earlier_child_turns: &[AgentTurn],
     tail_turns: &[AgentTurn],
@@ -711,13 +710,10 @@ pub fn extract_active_child_work(
         for ev in &turn.events {
             match ev {
                 AgentEvent::Subagents { agents, .. } => {
-                    if !agents.iter().any(|a| a.state == SubagentState::Working) {
-                        continue;
-                    }
                     for a in agents {
                         if let Some(&idx) = active_subagent_map.get(&a.id) {
                             active_subagents[idx] = a.clone();
-                        } else {
+                        } else if a.state == SubagentState::Working {
                             active_subagent_map.insert(a.id.clone(), active_subagents.len());
                             active_subagents.push(a.clone());
                         }
@@ -725,12 +721,9 @@ pub fn extract_active_child_work(
                 }
                 AgentEvent::BackgroundTasks { tasks } => {
                     for t in tasks {
-                        if t.state != SubagentState::Working {
-                            continue;
-                        }
                         if let Some(&idx) = active_bg_map.get(&t.id) {
                             active_bg_tasks[idx] = t.clone();
-                        } else {
+                        } else if t.state == SubagentState::Working {
                             active_bg_map.insert(t.id.clone(), active_bg_tasks.len());
                             active_bg_tasks.push(t.clone());
                         }
@@ -741,6 +734,8 @@ pub fn extract_active_child_work(
         }
     }
 
+    active_subagents.retain(|a| a.state == SubagentState::Working);
+    active_bg_tasks.retain(|t| t.state == SubagentState::Working);
     (active_subagents, active_bg_tasks)
 }
 
