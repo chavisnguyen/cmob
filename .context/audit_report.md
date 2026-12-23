@@ -4957,3 +4957,10 @@ Four parallel read-only reviewers (gateway hot path, gateway transport, client r
 - Root cause: `mobile.file.read` joined relative paths onto the workspace `current_directory` from cmux `workspace.list` (`repos/cmux-gateway/src/services/workspace_service.rs:46-69`), which is the focused terminal's cwd (`.../sun/matchmove/local`). The agent prints paths relative to its own session cwd (`.../sun/matchmove`, from `~/.cmuxterm/claude-hook-sessions.json`). The file actually lives at `.../sun/matchmove/work/...`.
 - Fix: the client sends `session_id` (`surface.agent.session_id`) with `mobile.file.read` (`repos/cmux-client/src/views/SurfaceDetailView.tsx`, `MarkdownFileViewer.tsx`, `state/gatewayActions.ts`). The gateway resolves against `WorkspaceService::lookup_session_cwd` first and falls back to the workspace directory on NotFound/OutsideWorkspace (`repos/cmux-gateway/src/transport/rpc/host_tools.rs`, METHOD_FILE_READ). The containment check still applies, with the session cwd as the root.
 - Verified against a live gateway on port 18088: without `session_id` → "File not found in this workspace."; with session `11e4f6fb-…` → OK, 7707 bytes.
+
+## Aborted UDS call left a stale reply in the pool (2026-12-24)
+
+- Symptom: "Failed to read terminal grid: Failed to parse cmux output as JSON: mismatched socket response id (expected u90357, got u90353)".
+- Root cause: `CmuxUdsPool::call` kept the stream in its slot while awaiting the reply. Aborting the caller (`services/terminal_stream.rs:177` on resubscribe, `transport/ws_session.rs:318` on session end) left a stream with an unread reply in the pool, and the next call on that slot read it. Only timeouts evicted the stream.
+- Fix (`repos/cmux-gateway/src/cmux/uds_client.rs`, `call`): the stream is taken out of the slot for the whole exchange and returned only after its reply is read and the id check passes. An aborted call drops, and so closes, its stream.
+- Verified: test `uds_pool_drops_stream_when_call_is_aborted_before_reply` fails on the old code with "mismatched socket response id (expected u3, got u2)" and passes on the new code. Not checked against a live cmux session.

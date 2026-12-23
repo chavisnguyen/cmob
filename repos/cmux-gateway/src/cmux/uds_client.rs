@@ -251,58 +251,44 @@ impl CmuxUdsPool {
             },
         };
 
-        let raw_line = match timeout(op_timeout, async {
-            if let Some(existing) = slot_guard.as_mut() {
-                if existing.path.exists()
-                    && let Ok(resp) = Self::send_once(existing, &line).await
-                {
-                    return Ok(resp);
-                }
-                *slot_guard = None;
+        // Own the stream for the whole exchange and return it to the slot only once its reply has been
+        // consumed. Callers get aborted mid-call (e.g. terminal watchers on resubscribe); a stream left
+        // in the slot would hand its unread reply to the next request.
+        let pooled = slot_guard.take();
+        let (raw_line, conn) = timeout(op_timeout, async {
+            if let Some(mut existing) = pooled
+                && existing.path.exists()
+                && let Ok(resp) = Self::send_once(&mut existing, &line).await
+            {
+                return Ok((resp, existing));
             }
 
             let mut fresh = self.connect_fresh().await?;
             match Self::send_once(&mut fresh, &line).await {
-                Ok(resp) => {
-                    *slot_guard = Some(fresh);
-                    Ok(resp)
-                }
+                Ok(resp) => Ok((resp, fresh)),
                 Err(e) => Err(UdsCallError::Unavailable(e.to_string())),
             }
         })
         .await
-        {
-            Ok(Ok(resp)) => resp,
-            Ok(Err(err)) => {
-                *slot_guard = None;
-                return Err(err);
-            }
-            Err(_) => {
-                // Evict timed-out stream so a late daemon reply can never desynchronize the next call.
-                *slot_guard = None;
-                return Err(UdsCallError::Timeout);
-            }
-        };
+        .map_err(|_| UdsCallError::Timeout)??;
 
         let trimmed = raw_line.trim();
         if let Some(err_msg) = trimmed.strip_prefix("ERROR:") {
-            *slot_guard = None;
             return Err(UdsCallError::RpcError(err_msg.trim().to_string()));
         }
 
-        let parsed: RawSocketResponse = serde_json::from_str(trimmed).map_err(|e| {
-            *slot_guard = None;
-            UdsCallError::ParseError(e.to_string())
-        })?;
+        let parsed: RawSocketResponse =
+            serde_json::from_str(trimmed).map_err(|e| UdsCallError::ParseError(e.to_string()))?;
 
         if let Some(resp_id) = parsed.id.as_deref()
             && resp_id != req_id
         {
-            *slot_guard = None;
             return Err(UdsCallError::ParseError(format!(
                 "mismatched socket response id (expected {req_id}, got {resp_id})"
             )));
         }
+        *slot_guard = Some(conn);
+        drop(slot_guard);
 
         if parsed.ok {
             return Ok(parsed.result.unwrap_or(Value::Null));
@@ -411,6 +397,70 @@ mod tests {
         assert_eq!(res3["call"], 3);
 
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn uds_pool_drops_stream_when_call_is_aborted_before_reply() {
+        let short_id = &uuid::Uuid::new_v4().simple().to_string()[..10];
+        let dir_path = PathBuf::from(format!("/tmp/cmob-a-{short_id}"));
+        std::fs::create_dir_all(&dir_path).unwrap();
+        let _cleanup = TempDirGuard(dir_path.clone());
+        let sock_path = dir_path.join("s.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+
+        // Replies to every request except "slow", whose reply is held until `release` fires.
+        let got_slow = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (got_slow_srv, release_srv) = (got_slow.clone(), release.clone());
+        let server = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (got_slow, release) = (got_slow_srv.clone(), release_srv.clone());
+                tokio::spawn(async move {
+                    let (r, mut w) = stream.into_split();
+                    let mut lines = BufReader::new(r).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let req: Value = serde_json::from_str(&line).unwrap();
+                        if req["method"] == "slow" {
+                            got_slow.notify_one();
+                            release.notified().await;
+                        }
+                        let resp = serde_json::json!({
+                            "id": req["id"], "ok": true, "result": { "method": req["method"] }
+                        });
+                        if w.write_all(format!("{resp}\n").as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        let pool = std::sync::Arc::new(CmuxUdsPool::with_socket_path(sock_path));
+        // Hold the other slots so every call shares slot 0.
+        let _g1 = pool.slots[1].lock().await;
+        let _g2 = pool.slots[2].lock().await;
+        let _g3 = pool.slots[3].lock().await;
+
+        // Seed the slot so the aborted call runs on a reused stream.
+        pool.call("warm", serde_json::json!({}), Duration::from_secs(2)).await.unwrap();
+        assert!(pool.slots[0].lock().await.is_some());
+
+        let slow_pool = pool.clone();
+        let slow = tokio::spawn(async move {
+            slow_pool.call("slow", serde_json::json!({}), Duration::from_secs(5)).await
+        });
+        got_slow.notified().await;
+        slow.abort();
+        assert!(slow.await.unwrap_err().is_cancelled());
+        release.notify_one();
+
+        let res = pool
+            .call("next", serde_json::json!({}), Duration::from_secs(2))
+            .await
+            .expect("call after an aborted one must not read the stale reply");
+        assert_eq!(res["method"], "next");
+        server.abort();
     }
 
     #[tokio::test]
