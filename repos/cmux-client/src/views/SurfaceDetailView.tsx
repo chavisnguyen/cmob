@@ -165,7 +165,6 @@ export function SurfaceDetailView({
                   key={chat.surfaceKey}
                   turns={chat.turns}
                   pendingSends={chat.pendingSends}
-                  withinGrace={chat.withinGrace}
                   snapshotConfirmed={chat.snapshotConfirmed}
                   isSyncing={isSyncing}
                   connState={chat.connState}

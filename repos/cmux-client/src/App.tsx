@@ -4,7 +4,7 @@ import { AppModals } from "./components/shell/AppModals";
 import { AppTopHeader } from "./components/shell/AppTopHeader";
 import { DesktopWorkspaceShell } from "./components/shell/DesktopWorkspaceShell";
 import { MobileWorkspaceShell } from "./components/shell/MobileWorkspaceShell";
-import { useUsageSnapshot } from "./state/useUsageSnapshot";
+import { UsageSnapshotContext, useUsageSnapshot } from "./state/useUsageSnapshot";
 import { INITIAL_TURN_PAGE_SIZE } from "./domain/chat/transcriptReducer";
 import { totalUnreadNotifications } from "./domain/workspaceTree";
 import { peekCachedWorkspaces } from "./hosts/workspaceCache";
@@ -183,7 +183,7 @@ export function App() {
   }, [notifs.dismissToastsForSurface, notifs.clearAllToasts]);
 
   const usageState = useUsageSnapshot({
-    enabled: isDesktop || nav.mainTab === "usage",
+    enabled: isDesktop || nav.mainTab === "usage" || nav.activeView === "detail",
     connState: hostSession.connState,
     hostKey: hostSession.activeHostId || hostSession.activeHost?.endpoint || "",
     pollMs: nav.mainTab === "usage" ? 30_000 : 60_000,
@@ -212,148 +212,150 @@ export function App() {
   );
 
   return (
-    <div className="flex flex-col h-full w-full max-w-full overflow-hidden bg-bg font-sans antialiased select-none lg:select-text">
-      {notifs.showIosPwaBanner && (
-        <div className="flex items-center justify-between gap-2 px-4 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 bg-bg border-b border-white/[0.08] text-[13px] text-fg-soft shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <Share2 className="w-4 h-4 text-accent-soft shrink-0" />
-            <span className="leading-snug">
-              Tap Share then &apos;Add to Home Screen&apos; to enable PWA lock-screen push.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => notifs.setShowIosPwaBanner(false)}
-            className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-muted hover:text-white flex items-center justify-center shrink-0"
-            aria-label="Dismiss banner"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {!isDesktop && nav.activeView !== "detail" && (
-        <div className="flex flex-col shrink-0 z-30">
-          {topBrandHeader}
-          {hostSession.connState === "error" && errorMessage && (
-            <div className="mx-3 my-1.5 px-3 py-2 rounded-lg bg-status-err/10 border border-status-err/25 text-status-err text-[12px] flex items-center justify-between gap-2 animate-fade-in">
-              <span className="leading-tight">{errorMessage}</span>
-              <button
-                type="button"
-                onClick={() => wsClient.connect()}
-                className="px-2 py-0.5 rounded bg-status-err/15 hover:bg-status-err/25 text-fg text-[11px] font-medium shrink-0"
-              >
-                Retry
-              </button>
+    <UsageSnapshotContext.Provider value={usageState.snapshot}>
+      <div className="flex flex-col h-full w-full max-w-full overflow-hidden bg-bg font-sans antialiased select-none lg:select-text">
+        {notifs.showIosPwaBanner && (
+          <div className="flex items-center justify-between gap-2 px-4 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 bg-bg border-b border-white/[0.08] text-[13px] text-fg-soft shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Share2 className="w-4 h-4 text-accent-soft shrink-0" />
+              <span className="leading-snug">
+                Tap Share then &apos;Add to Home Screen&apos; to enable PWA lock-screen push.
+              </span>
             </div>
-          )}
-        </div>
-      )}
-
-      <main className="flex-1 overflow-hidden relative flex min-h-0">
-        {isDesktop ? (
-          <DesktopWorkspaceShell
-            topHeader={topBrandHeader}
-            mainTab={nav.mainTab}
-            onSelectMainTab={nav.setMainTab}
-            sidebarCollapsed={nav.sidebarCollapsed}
-            onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
-            workspaces={workspaces}
-            loading={loading}
-            syncing={syncing}
-            totalUnread={totalUnread}
-            selectedWorkspace={nav.selectedWorkspace}
-            selectedSurface={nav.selectedSurface}
-            hosts={hostSession.hosts}
-            activeHostId={hostSession.activeHostId}
-            activeHost={hostSession.activeHost}
-            connState={hostSession.connState}
-            hasNoHosts={hasNoHosts}
-            errorMessage={errorMessage}
-            usage={usageState}
-            onRefreshWorkspaces={() => void fetchWorkspaces(true)}
-            onSelectWorkspace={nav.selectWorkspace}
-            onSelectSurface={nav.selectSurface}
-            onBackToSurfaces={nav.backToSurfaces}
-            onOpenPairModal={() => hostSession.setShowPairModal(true)}
-            onOpenNewSurface={setSidebarNewWs}
-            onRequestCloseSurface={(ws, surface) => setSidebarCloseTarget({ ws, surface })}
-            onOpenChanges={setChangesWs}
-            onSwitchHost={hostSession.handleSwitchHost}
-            onRemoveHost={hostSession.handleRemoveHost}
-            onRenameHost={hostSession.renameHost}
-            onCreateSurface={createSurface}
-            onRenameSurface={renameSurface}
-            onCloseSurface={(id, wsId) => closeSurface(id, wsId ?? nav.selectedWorkspace?.id)}
-          />
-        ) : (
-          <MobileWorkspaceShell
-            mainTab={nav.mainTab}
-            onSelectMainTab={nav.setMainTab}
-            activeView={nav.activeView}
-            workspaces={workspaces}
-            loading={loading}
-            syncing={syncing}
-            totalUnread={totalUnread}
-            selectedWorkspace={nav.selectedWorkspace}
-            selectedSurface={nav.selectedSurface}
-            hosts={hostSession.hosts}
-            activeHostId={hostSession.activeHostId}
-            activeHost={hostSession.activeHost}
-            connState={hostSession.connState}
-            usage={usageState}
-            onRefreshWorkspaces={() => void fetchWorkspaces(true)}
-            onSelectWorkspace={nav.selectWorkspace}
-            onSelectSurface={nav.selectSurface}
-            onBackToWorkspaces={nav.backToWorkspaces}
-            onBackToSurfaces={nav.backToSurfaces}
-            onOpenPairModal={() => hostSession.setShowPairModal(true)}
-            onSwitchHost={hostSession.handleSwitchHost}
-            onRemoveHost={hostSession.handleRemoveHost}
-            onRenameHost={hostSession.renameHost}
-            onCreateSurface={createSurface}
-            onRenameSurface={renameSurface}
-            onCloseSurface={(id, wsId) => closeSurface(id, wsId ?? nav.selectedWorkspace?.id)}
-          />
+            <button
+              type="button"
+              onClick={() => notifs.setShowIosPwaBanner(false)}
+              className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-muted hover:text-white flex items-center justify-center shrink-0"
+              aria-label="Dismiss banner"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         )}
-      </main>
 
-      <AppModals
-        hosts={hostSession.hosts}
-        activeHostId={hostSession.activeHostId}
-        connState={hostSession.connState}
-        showHostSheet={hostSession.showHostSheet}
-        showPairModal={hostSession.showPairModal}
-        pendingPairing={hostSession.pendingPairing}
-        showTokenModal={hostSession.showTokenModal}
-        tokenInput={hostSession.tokenInput}
-        activeToasts={notifs.activeToasts}
-        sidebarNewWs={sidebarNewWs}
-        sidebarCloseTarget={sidebarCloseTarget}
-        changesWs={changesWs}
-        onSwitchHost={hostSession.handleSwitchHost}
-        onOpenPairModal={() => hostSession.setShowPairModal(true)}
-        onClosePairModal={() => hostSession.setShowPairModal(false)}
-        onPaired={() => void fetchWorkspaces()}
-        onManageDevices={nav.setMainTab}
-        onCloseHostSheet={() => hostSession.setShowHostSheet(false)}
-        onAcceptPairing={hostSession.handleAcceptPairing}
-        onRejectPairing={hostSession.handleRejectPairing}
-        onSelectToast={(toast) => {
-          notifs.dismissToast(toast.notification_id);
-          handleJumpToSurface(toast.surface_id);
-        }}
-        onDismissToast={notifs.dismissToast}
-        onCloseNewSurface={() => setSidebarNewWs(null)}
-        onCreateSurface={createSurface}
-        onCloseSurfaceDialog={() => setSidebarCloseTarget(null)}
-        onConfirmCloseSurface={closeSurface}
-        onCloseChanges={() => setChangesWs(null)}
-        onChangeToken={hostSession.setTokenInput}
-        onSaveToken={hostSession.handleSaveToken}
-        onCloseTokenModal={() => hostSession.setShowTokenModal(false)}
-      />
-    </div>
+        {!isDesktop && nav.activeView !== "detail" && (
+          <div className="flex flex-col shrink-0 z-30">
+            {topBrandHeader}
+            {hostSession.connState === "error" && errorMessage && (
+              <div className="mx-3 my-1.5 px-3 py-2 rounded-lg bg-status-err/10 border border-status-err/25 text-status-err text-[12px] flex items-center justify-between gap-2 animate-fade-in">
+                <span className="leading-tight">{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => wsClient.connect()}
+                  className="px-2 py-0.5 rounded bg-status-err/15 hover:bg-status-err/25 text-fg text-[11px] font-medium shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <main className="flex-1 overflow-hidden relative flex min-h-0">
+          {isDesktop ? (
+            <DesktopWorkspaceShell
+              topHeader={topBrandHeader}
+              mainTab={nav.mainTab}
+              onSelectMainTab={nav.setMainTab}
+              sidebarCollapsed={nav.sidebarCollapsed}
+              onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
+              workspaces={workspaces}
+              loading={loading}
+              syncing={syncing}
+              totalUnread={totalUnread}
+              selectedWorkspace={nav.selectedWorkspace}
+              selectedSurface={nav.selectedSurface}
+              hosts={hostSession.hosts}
+              activeHostId={hostSession.activeHostId}
+              activeHost={hostSession.activeHost}
+              connState={hostSession.connState}
+              hasNoHosts={hasNoHosts}
+              errorMessage={errorMessage}
+              usage={usageState}
+              onRefreshWorkspaces={() => void fetchWorkspaces(true)}
+              onSelectWorkspace={nav.selectWorkspace}
+              onSelectSurface={nav.selectSurface}
+              onBackToSurfaces={nav.backToSurfaces}
+              onOpenPairModal={() => hostSession.setShowPairModal(true)}
+              onOpenNewSurface={setSidebarNewWs}
+              onRequestCloseSurface={(ws, surface) => setSidebarCloseTarget({ ws, surface })}
+              onOpenChanges={setChangesWs}
+              onSwitchHost={hostSession.handleSwitchHost}
+              onRemoveHost={hostSession.handleRemoveHost}
+              onRenameHost={hostSession.renameHost}
+              onCreateSurface={createSurface}
+              onRenameSurface={renameSurface}
+              onCloseSurface={(id, wsId) => closeSurface(id, wsId ?? nav.selectedWorkspace?.id)}
+            />
+          ) : (
+            <MobileWorkspaceShell
+              mainTab={nav.mainTab}
+              onSelectMainTab={nav.setMainTab}
+              activeView={nav.activeView}
+              workspaces={workspaces}
+              loading={loading}
+              syncing={syncing}
+              totalUnread={totalUnread}
+              selectedWorkspace={nav.selectedWorkspace}
+              selectedSurface={nav.selectedSurface}
+              hosts={hostSession.hosts}
+              activeHostId={hostSession.activeHostId}
+              activeHost={hostSession.activeHost}
+              connState={hostSession.connState}
+              usage={usageState}
+              onRefreshWorkspaces={() => void fetchWorkspaces(true)}
+              onSelectWorkspace={nav.selectWorkspace}
+              onSelectSurface={nav.selectSurface}
+              onBackToWorkspaces={nav.backToWorkspaces}
+              onBackToSurfaces={nav.backToSurfaces}
+              onOpenPairModal={() => hostSession.setShowPairModal(true)}
+              onSwitchHost={hostSession.handleSwitchHost}
+              onRemoveHost={hostSession.handleRemoveHost}
+              onRenameHost={hostSession.renameHost}
+              onCreateSurface={createSurface}
+              onRenameSurface={renameSurface}
+              onCloseSurface={(id, wsId) => closeSurface(id, wsId ?? nav.selectedWorkspace?.id)}
+            />
+          )}
+        </main>
+
+        <AppModals
+          hosts={hostSession.hosts}
+          activeHostId={hostSession.activeHostId}
+          connState={hostSession.connState}
+          showHostSheet={hostSession.showHostSheet}
+          showPairModal={hostSession.showPairModal}
+          pendingPairing={hostSession.pendingPairing}
+          showTokenModal={hostSession.showTokenModal}
+          tokenInput={hostSession.tokenInput}
+          activeToasts={notifs.activeToasts}
+          sidebarNewWs={sidebarNewWs}
+          sidebarCloseTarget={sidebarCloseTarget}
+          changesWs={changesWs}
+          onSwitchHost={hostSession.handleSwitchHost}
+          onOpenPairModal={() => hostSession.setShowPairModal(true)}
+          onClosePairModal={() => hostSession.setShowPairModal(false)}
+          onPaired={() => void fetchWorkspaces()}
+          onManageDevices={nav.setMainTab}
+          onCloseHostSheet={() => hostSession.setShowHostSheet(false)}
+          onAcceptPairing={hostSession.handleAcceptPairing}
+          onRejectPairing={hostSession.handleRejectPairing}
+          onSelectToast={(toast) => {
+            notifs.dismissToast(toast.notification_id);
+            handleJumpToSurface(toast.surface_id);
+          }}
+          onDismissToast={notifs.dismissToast}
+          onCloseNewSurface={() => setSidebarNewWs(null)}
+          onCreateSurface={createSurface}
+          onCloseSurfaceDialog={() => setSidebarCloseTarget(null)}
+          onConfirmCloseSurface={closeSurface}
+          onCloseChanges={() => setChangesWs(null)}
+          onChangeToken={hostSession.setTokenInput}
+          onSaveToken={hostSession.handleSaveToken}
+          onCloseTokenModal={() => hostSession.setShowTokenModal(false)}
+        />
+      </div>
+    </UsageSnapshotContext.Provider>
   );
 }
 

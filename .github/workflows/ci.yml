@@ -49,6 +49,12 @@ jobs:
           vp check
           vp test --run
 
+      - name: Run Client E2E (iPhone WebKit + Android Chromium, scripted gateway)
+        run: |
+          cd repos/cmux-client
+          npx playwright install --with-deps webkit chromium-headless-shell
+          npx playwright test
+
       - name: Build Full Production Gateway Binary
         run: |
           make build

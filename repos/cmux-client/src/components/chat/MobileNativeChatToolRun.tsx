@@ -24,6 +24,7 @@ import {
 } from "../../domain/chat/toolRunSentence";
 import type { ThoughtStepItem, ToolCallItem, WorkRunStepItem } from "../../domain/chat/types";
 import { useChatDisclosure } from "../../state/useChatDisclosure";
+import { ChatImageThumb } from "./ChatImages";
 import { TaskChecklistRows } from "./ChatWorkPrimitives";
 import { MobileNativeChatDiffCard } from "./MobileNativeChatDiffCard";
 
@@ -64,6 +65,8 @@ export const MobileNativeChatToolRun = memo(function MobileNativeChatToolRun({
   const allSuccess = tools.every((t) => t.ok !== false);
   const primaryCategory = classifyToolCategory(tools[0].name);
   const effectiveSteps: WorkRunStepItem[] = steps ?? tools.map((tool) => ({ kind: "tool", tool }));
+  // Collapsed runs still show their latest screenshots: on a phone that is usually what you want to see.
+  const runImages = tools.flatMap((t) => t.images ?? []).slice(-COLLAPSED_IMAGE_COUNT);
 
   return (
     <div className="w-full my-0.5 text-[12px]">
@@ -92,6 +95,8 @@ export const MobileNativeChatToolRun = memo(function MobileNativeChatToolRun({
           </span>
         )}
       </button>
+
+      {!isExpanded && runImages.length > 0 && <ToolImageStrip ids={runImages} />}
 
       {isExpanded && (
         <div className="ml-2.5 pl-3 my-1 border-l border-line space-y-1.5">
@@ -150,6 +155,8 @@ export const MobileNativeChatToolRun = memo(function MobileNativeChatToolRun({
                   </div>
                 </div>
 
+                {t.images && t.images.length > 0 && <ToolImageStrip ids={t.images} />}
+
                 {editDetails && (
                   <MobileNativeChatDiffCard
                     path={editDetails.path}
@@ -168,6 +175,18 @@ export const MobileNativeChatToolRun = memo(function MobileNativeChatToolRun({
     </div>
   );
 });
+
+const COLLAPSED_IMAGE_COUNT = 4;
+
+function ToolImageStrip({ ids }: { ids: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-1 ml-[18px]">
+      {ids.map((id) => (
+        <ChatImageThumb key={id} imageId={id} />
+      ))}
+    </div>
+  );
+}
 
 const CATEGORY_TONE: Record<ToolCategory, string> = {
   read: "text-[#82a8c9]",

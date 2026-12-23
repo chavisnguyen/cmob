@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { Loader2, SlidersHorizontal, X } from "lucide-react";
 import type { ComposerImageAttachment } from "../../domain/chat/composerStore";
 import type { QueuedMessage } from "../../domain/chat/types";
@@ -5,6 +6,14 @@ import type { AgentLifecycleState } from "../../protocol/event";
 import { queueStatusLabel } from "./chatQueue";
 import type { SlashCommand } from "./slashCommands";
 import { contextTokens, formatTokens, type UsageEvent } from "./usageSummary";
+import { quotaWindowsForAgent, type UsageTone } from "../usage/usageFormatting";
+import { UsageSnapshotContext } from "../../state/useUsageSnapshot";
+
+const QUOTA_TEXT: Record<UsageTone, string> = {
+  emerald: "text-status-ok",
+  amber: "text-status-wait",
+  rose: "text-status-err",
+};
 
 export function ChatComposerAttachmentsAndMenus({
   queue,
@@ -18,6 +27,7 @@ export function ChatComposerAttachmentsAndMenus({
   images,
   uploading,
   usage,
+  agentKind,
   canSetOptions,
   onResumeQueue,
   onSendQueuedNow,
@@ -37,6 +47,7 @@ export function ChatComposerAttachmentsAndMenus({
   images: readonly ComposerImageAttachment[];
   uploading: number;
   usage: UsageEvent | null;
+  agentKind: string;
   canSetOptions: boolean;
   onResumeQueue: () => void;
   onSendQueuedNow: (item: QueuedMessage) => void;
@@ -45,6 +56,7 @@ export function ChatComposerAttachmentsAndMenus({
   onRemoveImage: (id: string) => void;
   onOpenOptions: () => void;
 }) {
+  const quota = quotaWindowsForAgent(useContext(UsageSnapshotContext)?.providers, agentKind);
   return (
     <>
       {queue.length > 0 && (
@@ -150,7 +162,7 @@ export function ChatComposerAttachmentsAndMenus({
         </div>
       )}
 
-      {(usage || canSetOptions) && (
+      {(usage || canSetOptions || quota.length > 0) && (
         <div className="mb-0.5 px-1 flex items-center justify-between gap-2">
           <div
             className="min-w-0 text-[11px] font-mono text-dim truncate"
@@ -163,6 +175,12 @@ export function ChatComposerAttachmentsAndMenus({
             {usage
               ? `${formatTokens(contextTokens(usage))} ctx${usage.model ? ` · ${usage.model}` : ""}`
               : ""}
+            {quota.map((q, i) => (
+              <span key={q.label}>
+                {usage || i > 0 ? " · " : ""}
+                {q.label} <span className={QUOTA_TEXT[q.tone]}>{q.usedPercent}%</span>
+              </span>
+            ))}
           </div>
           {canSetOptions && (
             <button

@@ -81,7 +81,6 @@ export const ChatComposer = memo(
     } = useChatComposerController({
       agentKind,
       surfaceId,
-      isWorking,
       lifecycleState,
       needsAnswer,
       onSetSendError,
@@ -172,6 +171,7 @@ export const ChatComposer = memo(
           images={images}
           uploading={uploading}
           usage={usage}
+          agentKind={agentKind}
           canSetOptions={Boolean(surfaceId && hasAgentOptions(agentKind))}
           onResumeQueue={resumeQueue}
           onSendQueuedNow={(m) => void handleSendQueuedNow(m)}

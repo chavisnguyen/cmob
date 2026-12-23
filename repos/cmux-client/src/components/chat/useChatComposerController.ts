@@ -28,7 +28,6 @@ function safeRevokeUrl(url: string | undefined): void {
 export function useChatComposerController({
   agentKind,
   surfaceId,
-  isWorking,
   lifecycleState,
   needsAnswer,
   onSetSendError,
@@ -39,7 +38,6 @@ export function useChatComposerController({
 }: {
   agentKind: string;
   surfaceId?: string;
-  isWorking: boolean;
   lifecycleState: AgentLifecycleState;
   needsAnswer: boolean;
   onSetSendError: (msg: string | null) => void;
@@ -149,7 +147,8 @@ export function useChatComposerController({
 
     updatePersisted((prev) => ({ ...prev, draftText: "", images: [] }));
 
-    if (isWorking || lifecycleState === "waiting" || needsAnswer) {
+    // Mid-turn sends go straight to the agent; only an open approval/question queues them (see `canDrain`).
+    if (lifecycleState === "waiting" || needsAnswer) {
       updatePersisted((prev) => ({
         ...prev,
         queue: enqueue(
@@ -208,7 +207,6 @@ export function useChatComposerController({
     if (
       !canDrain({
         queueLength: queue.length,
-        isWorking,
         isSubmitting,
         lifecycle: lifecycleState,
         needsAnswer,
@@ -233,7 +231,7 @@ export function useChatComposerController({
     }, DRAIN_SETTLE_MS);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue, queuePaused, isWorking, isSubmitting, lifecycleState, needsAnswer]);
+  }, [queue, queuePaused, isSubmitting, lifecycleState, needsAnswer]);
 
   const slashSuggestions = useMemo(
     () => suggestSlashCommands(agentKind, inputText),

@@ -24,7 +24,6 @@ export { ChatTurnRow };
 interface OrcaChatViewProps {
   turns: AgentTurn[];
   pendingSends?: readonly PendingSendItem[];
-  withinGrace?: boolean;
   snapshotConfirmed?: boolean;
   isSyncing?: boolean;
   connState?: ConnectionState;
@@ -56,7 +55,6 @@ interface OrcaChatViewProps {
 export function OrcaChatView({
   turns,
   pendingSends,
-  withinGrace = false,
   snapshotConfirmed = true,
   isSyncing = false,
   connState = "connected",
@@ -92,9 +90,15 @@ export function OrcaChatView({
   const composerHandleRef = useRef<ChatComposerHandle>(null);
   const dragDepthRef = useRef(0);
 
+  // Stop suppression (Orca `use-mobile-native-chat-terminal-turn.ts:93-124`): released when the gateway says the
+  // turn ended or the user sends again; reverted below if the interrupt could not be delivered.
+  const latestPendingId = pendingSends?.[pendingSends.length - 1]?.id;
   useEffect(() => {
-    if (!isWorking && !withinGrace) setIsStopping(false);
-  }, [isWorking, withinGrace]);
+    if (!isWorking) setIsStopping(false);
+  }, [isWorking]);
+  useEffect(() => {
+    if (latestPendingId) setIsStopping(false);
+  }, [latestPendingId]);
 
   const handleInterrupt = useCallback(async () => {
     if (isStopping) return;
@@ -114,7 +118,6 @@ export function OrcaChatView({
         pendingSends,
         surfaceId,
         isWorking,
-        withinGrace,
         lifecycleState,
         activityText,
         awaitingPrompt,
@@ -123,14 +126,12 @@ export function OrcaChatView({
         isSubmitting,
         isStopping,
         activeSubagents,
-        activeBackgroundTasks,
       }),
     [
       turns,
       pendingSends,
       surfaceId,
       isWorking,
-      withinGrace,
       lifecycleState,
       activityText,
       awaitingPrompt,
@@ -139,7 +140,6 @@ export function OrcaChatView({
       isSubmitting,
       isStopping,
       activeSubagents,
-      activeBackgroundTasks,
     ],
   );
 

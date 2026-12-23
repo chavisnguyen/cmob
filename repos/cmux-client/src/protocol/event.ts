@@ -61,6 +61,8 @@ export type AgentEvent =
   | { kind: "user"; text: string }
   /** Image attached to the preceding user prompt; bytes are fetched with `mobile.chat.readImage`. */
   | { kind: "user-image"; image_id: string; media_type: string }
+  /** Image returned by a tool (screenshot, `Read` of an image); follows that tool's `tool-end`. */
+  | { kind: "tool-image"; tool_id: string; image_id: string; media_type: string }
   | { kind: "thinking"; text: string; duration_secs?: number }
   | { kind: "tool-start"; tool_id: string; name: string; detail?: string }
   | {

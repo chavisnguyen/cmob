@@ -39,10 +39,14 @@ export function normalizeAssistantTurnSteps(
   const openQueues = new Map<string, ToolCallItem[]>();
   const startToolByEventIdx = new Map<number, ToolCallItem>();
   const orphanToolByEventIdx = new Map<number, ToolCallItem>();
+  const lastEndedById = new Map<string, ToolCallItem>();
 
   for (let i = 0; i < events.length; i += 1) {
     const ev = events[i];
-    if (ev.kind === "tool-start") {
+    if (ev.kind === "tool-image") {
+      const owner = lastEndedById.get(ev.tool_id);
+      if (owner) owner.images = [...(owner.images ?? []), ev.image_id];
+    } else if (ev.kind === "tool-start") {
       const item: ToolCallItem = {
         id: ev.tool_id,
         name: ev.name,
@@ -64,14 +68,17 @@ export function normalizeAssistantTurnSteps(
         if ((!matched.name || matched.name === "tool") && ev.name) {
           matched.name = ev.name;
         }
+        lastEndedById.set(ev.tool_id, matched);
       } else {
-        orphanToolByEventIdx.set(i, {
+        const orphan: ToolCallItem = {
           id: ev.tool_id,
           name: ev.name || "tool",
           detail: ev.detail,
           ok: ev.ok,
           isEnd: true,
-        });
+        };
+        orphanToolByEventIdx.set(i, orphan);
+        lastEndedById.set(ev.tool_id, orphan);
       }
     }
   }

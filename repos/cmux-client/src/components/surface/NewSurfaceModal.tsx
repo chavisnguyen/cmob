@@ -78,7 +78,13 @@ const PRESETS: AgentPreset[] = [
   },
 ];
 
-export function NewSurfaceModal({
+/** Mounts the dialog only while open, so every opening starts on "Terminal Shell" with no keyboard. Keeping
+ * the state across openings reopened a previously chosen "Custom Command" with its input auto-focused. */
+export function NewSurfaceModal(props: NewSurfaceModalProps) {
+  return props.isOpen ? <NewSurfaceDialog {...props} /> : null;
+}
+
+function NewSurfaceDialog({
   isOpen,
   workspaceId,
   workspaceTitle,
@@ -119,8 +125,6 @@ export function NewSurfaceModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, loading, onClose]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setLoading(true);
@@ -160,7 +164,7 @@ export function NewSurfaceModal({
         aria-modal="true"
         aria-label="New Tab"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-xl bg-surface border border-line-strong text-fg shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+        className="w-full max-w-sm rounded-xl bg-surface border border-line-strong text-fg shadow-2xl overflow-hidden flex flex-col max-h-full"
       >
         <div className="flex items-center justify-between px-4 h-11 border-b border-line bg-sidebar shrink-0">
           <div className="min-w-0">
@@ -296,6 +300,11 @@ export function NewSurfaceModal({
                   onChange={(event) => setCustomCommand(event.target.value)}
                   placeholder="e.g. htop, python3 main.py"
                   autoFocus
+                  // Once the keyboard has settled, keep the field visible above it.
+                  onFocus={(e) => {
+                    const el = e.currentTarget;
+                    setTimeout(() => el.scrollIntoView({ block: "nearest" }), 350);
+                  }}
                   className="w-full mt-2 bg-bg border border-line-strong focus:border-accent/60 rounded-md px-2.5 py-1.5 text-[12px] font-mono text-fg placeholder-dim outline-none"
                 />
               )}

@@ -36,6 +36,14 @@ body {
   overflow-x: hidden !important;
 }
 
+/* Overlays inside #root (modals, sheets, menu backdrops) cover the visible viewport, like #root itself, so a
+   centred dialog sits above the iOS/Android keyboard instead of half under it. */
+#root .fixed.inset-0 {
+  top: var(--app-top, 0px);
+  bottom: auto;
+  height: var(--app-height, 100dvh);
+}
+
 code,
 pre,
 .font-mono {

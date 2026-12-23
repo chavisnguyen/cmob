@@ -1,6 +1,6 @@
 [package]
 name = "cmux-gateway"
-version = "1.0.12"
+version = "1.0.13"
 edition = "2024"
 license = "MIT"
 description = "cmob - Cmux Mobile: watch and control cmux terminals and coding agents from a phone"

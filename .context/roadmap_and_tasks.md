@@ -239,3 +239,6 @@ This document defines the actionable milestones, implementation phases, and test
     - Fixed `render_qr` in `repos/cmux-gateway/src/cli.rs` to use `EcLevel::L`, fixed 256-color black/white (`16`/`231`), and background-only spaces `' '` when `top == bottom` to prevent terminal minimum-contrast rewriting; raised `QrScanModal.tsx` `jsQR` downscale cap from `640` to `1080`.
     - Added `.allow_private_network(true)` to `CorsLayer` in `repos/cmux-gateway/src/server.rs`.
     - Preserved `pendingTicket` and `#code=` on transient network/5xx errors in `repos/cmux-client/src/transport/wsClient.ts` so the Retry button works.
+
+## 2026-12-23: 5h / 7d quota in the chat composer
+- The composer status row (`components/chat/ChatComposerQueueBar.tsx`) shows `5h N% · 7d N%` for the open chat's provider next to `ctx · model`, toned like the Usage view (<60 green, 60–79 amber, ≥80 red). Data: the existing `mobile.usage.get` snapshot (`ProviderUsage.session` / `.weekly`), shared through `UsageSnapshotContext` from `App.tsx`; polling is now also on while a chat (`activeView === "detail"`) is open. Agent kinds and usage provider ids are the same strings (`domain/agents.rs` specs vs `services/usage/*.rs`), so `quotaWindowsForAgent` matches them directly; Kiro/OpenCode/others have no provider and show nothing.

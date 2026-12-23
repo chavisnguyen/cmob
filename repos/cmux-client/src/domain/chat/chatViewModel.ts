@@ -2,7 +2,6 @@ import type {
   AgentLifecycleState,
   AgentTurn,
   AwaitingInput,
-  BackgroundTaskEntry,
   StartupDialogInfo,
   SubagentEntry,
 } from "../../protocol/event";
@@ -102,23 +101,21 @@ export function buildChatViewModel(params: {
   pendingSends?: readonly PendingSendItem[];
   surfaceId?: string;
   isWorking: boolean;
-  withinGrace?: boolean;
   lifecycleState?: AgentLifecycleState;
   activityText?: string | null;
   awaitingPrompt?: string | null;
   startupDialog?: StartupDialogInfo | null;
   snapshotConfirmed?: boolean;
   isSubmitting?: boolean;
+  /** The user tapped Stop: hide working at once (Orca Stop suppression). */
   isStopping?: boolean;
   activeSubagents?: readonly SubagentEntry[];
-  activeBackgroundTasks?: readonly BackgroundTaskEntry[];
 }): ChatViewModel {
   const {
     turns,
     pendingSends = [],
     surfaceId = "default",
     isWorking,
-    withinGrace = false,
     lifecycleState = "idle",
     activityText = null,
     awaitingPrompt = null,
@@ -127,7 +124,6 @@ export function buildChatViewModel(params: {
     isSubmitting = false,
     isStopping = false,
     activeSubagents = [],
-    activeBackgroundTasks = [],
   } = params;
 
   const { dock, latestAwaitingMatch, effectiveAwaiting } = selectComposerDock({
@@ -141,13 +137,12 @@ export function buildChatViewModel(params: {
 
   const effectivelyWorking = computeEffectivelyWorking({
     isWorking,
-    withinGrace,
     snapshotConfirmed,
     startupDialog: snapshotConfirmed ? startupDialog : null,
     effectiveAwaiting,
     turns,
     activeSubagents,
-    activeBackgroundTasks,
+    stopSuppressed: isStopping,
   });
 
   const pendingById = new Map<string, PendingSendItem>();
@@ -197,7 +192,6 @@ export function buildChatViewModel(params: {
   const liveActivity = selectLiveActivityLine({
     effectivelyWorking,
     isSubmitting,
-    isStopping,
     activityText,
     timeline,
   });

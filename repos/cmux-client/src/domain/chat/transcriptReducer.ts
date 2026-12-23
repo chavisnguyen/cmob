@@ -33,7 +33,6 @@ export const MAX_TURN_LIMIT = 500;
 const HARD_PAGED_RETENTION_CEILING = 5_000;
 
 export const PENDING_SEND_TTL_MS = 90_000;
-export const PENDING_WORKING_GRACE_MS = 20_000;
 
 export function cleanActivity(text: string | null | undefined): string | null {
   const line = text?.split("\n")[0]?.replace(/\s+/g, " ").trim();
@@ -92,13 +91,6 @@ export function reconcilePendingSends(
   });
 
   return remaining.length === pendingSends.length ? (pendingSends as PendingSendItem[]) : remaining;
-}
-
-export function hasFreshPendingSends(
-  pendingSends: readonly PendingSendItem[],
-  now: number,
-): boolean {
-  return pendingSends.some((p) => now - p.createdAt < PENDING_WORKING_GRACE_MS);
 }
 
 export function createPendingSendItem(params: {
@@ -405,26 +397,22 @@ export function reduceChatSession(
     case "LOAD_OLDER_FINISH":
       return state.loadingOlder ? { ...state, loadingOlder: false } : state;
 
+    // A pending send is only an echo bubble: it never touches `isWorking`/`lifecycleState`, which belong to the
+    // gateway (Orca: pending sends never make the chat working). A send that produced no new frame (slash command,
+    // text swallowed by a picker) used to leave the chat stuck on "Thinking…" with the queue blocked.
     case "ADD_PENDING_SEND":
       return {
         ...state,
         pendingSends: [...state.pendingSends, action.pending],
-        isWorking: true,
-        lifecycleState: "working",
-        activityText: "Thinking…",
         now: action.now,
       };
 
-    case "REMOVE_PENDING_SEND": {
-      const nextPending = state.pendingSends.filter((p) => p.id !== action.id);
+    case "REMOVE_PENDING_SEND":
       return {
         ...state,
-        pendingSends: nextPending,
-        isWorking: nextPending.length > 0,
-        activityText: nextPending.length > 0 ? state.activityText : null,
+        pendingSends: state.pendingSends.filter((p) => p.id !== action.id),
         now: action.now,
       };
-    }
 
     case "MARK_OPTIMISTIC_WORKING":
       return {

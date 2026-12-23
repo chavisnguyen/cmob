@@ -3,11 +3,7 @@ import {
   buildTranscriptCacheKey,
   peekCachedChatTranscript,
 } from "../components/chat/chatTranscriptCache";
-import {
-  createInitialChatSessionState,
-  hasFreshPendingSends,
-  reduceChatSession,
-} from "../domain/chat/transcriptReducer";
+import { createInitialChatSessionState, reduceChatSession } from "../domain/chat/transcriptReducer";
 import { surfaceIdentity } from "../domain/workspaceTree";
 import type { SurfaceNode, WorkspaceNode } from "../protocol/rpc";
 import { wsClient, type ConnectionState } from "../transport/wsClient";
@@ -122,8 +118,6 @@ export function useChatSessionController({
     onRefresh,
   });
 
-  const withinGrace = hasFreshPendingSends(state.pendingSends, state.now);
-
   return {
     connState,
     surfaceKey,
@@ -132,7 +126,6 @@ export function useChatSessionController({
     setViewMode,
     turns: state.turns,
     pendingSends: state.pendingSends,
-    withinGrace,
     initialLoading: state.initialLoading,
     snapshotConfirmed: state.snapshotConfirmed,
     hasMoreHistory: state.hasMoreHistory,

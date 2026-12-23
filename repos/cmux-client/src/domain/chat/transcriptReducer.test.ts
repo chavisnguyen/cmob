@@ -2,11 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgentTurn } from "../../protocol/event";
 import {
   MAX_TURN_LIMIT,
-  PENDING_WORKING_GRACE_MS,
   computeTurnDigest,
   createInitialChatSessionState,
   createPendingSendItem,
-  hasFreshPendingSends,
   mergeIncomingSessionFrame,
   reduceChatSession,
   replayRetainedTailStart,
@@ -178,7 +176,7 @@ describe("transcriptReducer & turnMerge", () => {
     expect(state.turns[529].id).toBe("turn-529");
   });
 
-  it("reconciles pendingSends across <USER_REQUEST> and [Image #1] echoes, assistant replies, and grace window", () => {
+  it("reconciles pendingSends across <USER_REQUEST> and [Image #1] echoes and assistant replies, never marking working", () => {
     let state = createInitialChatSessionState("id-1", null, 1_000);
     const p1 = createPendingSendItem({
       id: "pending-1",
@@ -189,10 +187,8 @@ describe("transcriptReducer & turnMerge", () => {
     });
 
     state = reduceChatSession(state, { type: "ADD_PENDING_SEND", pending: p1, now: 1_000 });
-    expect(hasFreshPendingSends(state.pendingSends, 1_000 + 5_000)).toBe(true);
-    expect(hasFreshPendingSends(state.pendingSends, 1_000 + PENDING_WORKING_GRACE_MS + 1)).toBe(
-      false,
-    );
+    expect(state.pendingSends).toHaveLength(1);
+    expect(state.isWorking).toBe(false);
 
     // Echo arrives wrapped in <USER_REQUEST> + [Image #1] -> pendingSend clears cleanly!
     state = reduceChatSession(state, {

@@ -4,6 +4,7 @@ import {
   formatResetCountdown,
   formatUpdatedAgo,
   headlineUsageForProvider,
+  quotaWindowsForAgent,
   tightestHeadlineAcrossProviders,
   usageTone,
   windowLabel,
@@ -78,5 +79,29 @@ describe("usageFormatting", () => {
       tone: "rose",
       windowLabel: "7d",
     });
+  });
+});
+
+describe("quotaWindowsForAgent", () => {
+  const claude = {
+    provider: "claude",
+    display_name: "Claude Code",
+    status: "ok" as const,
+    session: { used_percent: 42.4, window_minutes: 300 },
+    weekly: { used_percent: 81, window_minutes: 10_080 },
+    updated_at: 0,
+  };
+
+  it("returns the 5h and 7d windows of the chat's own provider", () => {
+    expect(quotaWindowsForAgent([claude], "claude")).toEqual([
+      { label: "5h", usedPercent: 42, tone: "emerald" },
+      { label: "7d", usedPercent: 81, tone: "rose" },
+    ]);
+  });
+
+  it("shows nothing for other agents or unavailable providers", () => {
+    expect(quotaWindowsForAgent([claude], "kiro")).toEqual([]);
+    expect(quotaWindowsForAgent([{ ...claude, status: "unavailable" }], "claude")).toEqual([]);
+    expect(quotaWindowsForAgent(undefined, "claude")).toEqual([]);
   });
 });

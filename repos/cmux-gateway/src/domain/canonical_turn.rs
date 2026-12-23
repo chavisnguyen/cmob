@@ -128,6 +128,12 @@ pub fn turn_digest(turn: &AgentTurn) -> u64 {
                 h.write_str(image_id);
                 h.write_str(media_type);
             }
+            AgentEvent::ToolImage { tool_id, image_id, media_type } => {
+                h.write_u8(61);
+                h.write_str(tool_id);
+                h.write_str(image_id);
+                h.write_str(media_type);
+            }
             AgentEvent::Thinking { text, duration_secs } => {
                 h.write_u8(2);
                 h.write_str(text);

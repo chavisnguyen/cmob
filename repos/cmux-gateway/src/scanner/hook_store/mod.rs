@@ -318,7 +318,12 @@ impl HookSessionRecord {
             // The mark must be newer than the hook event it would override. A new prompt fires its hook before the
             // agent writes anything, so a previous turn's "completed" mark is older than that hook and is ignored.
             // Records carry their own timestamp; fall back to the file's mtime when one is missing.
-            let newer = match mark.at {
+            // A `Notification` never opens a turn, so its time is no fence: when Claude's Stop hook is dropped, the
+            // 60 s idle nag ("waiting for your input") is written as `needsInput` because the record is still
+            // `running` (ref/cmux CLI/cmux.swift:32316-32326,32385-32399) and bumps `updatedAt` past the
+            // `end_turn` (:2196); without this the finished turn stayed "Waiting" with a fake approval card.
+            let notification = self.hook_event_name.as_deref() == Some("Notification");
+            let newer = notification || match mark.at {
                 Some(at) => at >= updated - 1.0,
                 None => fs::metadata(path)
                     .and_then(|m| m.modified())

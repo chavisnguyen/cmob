@@ -56,6 +56,19 @@ pub fn parse_image_id(id: &str) -> Option<(&str, usize)> {
     Some((uuid, idx.parse().ok().filter(|i| *i < 256)?))
 }
 
+/// The line's image blocks in id order: the prompt's own images first, then images inside `tool_result`
+/// blocks (screenshots, `Read` of an image file), matching the indices `providers/claude.rs` hands out.
+pub fn line_image_blocks(blocks: &[Value]) -> impl Iterator<Item = &Value> {
+    let is_image = |b: &&Value| b.get("type").and_then(|t| t.as_str()) == Some("image");
+    let nested = blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"))
+        .filter_map(|b| b.get("content").and_then(|c| c.as_array()))
+        .flatten()
+        .filter(is_image);
+    blocks.iter().filter(is_image).chain(nested)
+}
+
 pub fn read_claude_image(transcript: &Path, image_id: &str) -> Result<TranscriptImage, ImageError> {
     let (uuid, index) = parse_image_id(image_id).ok_or(ImageError::InvalidId)?;
     let needle = format!("\"uuid\":\"{uuid}\"");
@@ -81,11 +94,7 @@ pub fn read_claude_image(transcript: &Path, image_id: &str) -> Result<Transcript
         let Some(blocks) = val.pointer("/message/content").and_then(|c| c.as_array()) else {
             continue;
         };
-        let Some(img) = blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("image"))
-            .nth(index)
-        else {
+        let Some(img) = line_image_blocks(blocks).nth(index) else {
             return Err(ImageError::NotFound);
         };
         let source = img.get("source").ok_or(ImageError::NotFound)?;
@@ -160,4 +169,14 @@ mod tests {
         assert_eq!(read_claude_image(&p, "s1#0"), Err(ImageError::UnsupportedType));
         assert_eq!(read_claude_image(&p, "b1#0"), Err(ImageError::TooLarge));
     }
+
+    #[test]
+    fn reads_images_nested_in_tool_results() {
+        let line = r#"{"type":"user","uuid":"r-1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"QUJD"}}]}]}}"#;
+        let p = transcript(&[line]);
+        let img = read_claude_image(&p, "r-1#0").unwrap();
+        assert_eq!((img.media_type.as_str(), img.data.as_str()), ("image/jpeg", "QUJD"));
+        assert_eq!(read_claude_image(&p, "r-1#1"), Err(ImageError::NotFound));
+    }
 }
+

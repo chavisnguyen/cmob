@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { RPC_METHODS, type UsageSnapshot } from "../protocol/rpc";
 import { wsClient, type ConnectionState } from "../transport/wsClient";
 
@@ -6,6 +6,9 @@ const DEFAULT_POLL_MS = 45_000;
 const TICK_MS = 30_000;
 /** Re-ask this soon when the gateway answered from a stale cache (its `agy` probe takes ~3.5 s). */
 const REFRESHING_RECHECK_MS = 4_000;
+
+/** Latest quota snapshot for the active host, read by the chat composer's 5h / 7d readout. */
+export const UsageSnapshotContext = createContext<UsageSnapshot | null>(null);
 
 /** Last snapshot per host, so reopening the Usage view paints at once instead of a spinner. */
 const lastSnapshotByHost = new Map<string, UsageSnapshot>();

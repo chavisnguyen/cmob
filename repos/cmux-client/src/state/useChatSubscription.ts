@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
 import { writeCachedChatTranscript } from "../components/chat/chatTranscriptCache";
 import {
   PENDING_SEND_TTL_MS,
-  PENDING_WORKING_GRACE_MS,
   type ChatSessionAction,
   type ChatSessionState,
 } from "../domain/chat/transcriptReducer";
@@ -69,15 +68,13 @@ export function useChatSubscription({
     state.activityText,
   ]);
 
-  // Deterministic timer ticks for `withinGrace` (20s) and `pendingSends` TTL (90s) expiry.
+  // Deterministic timer ticks for `pendingSends` TTL (90s) expiry.
   useEffect(() => {
     if (state.pendingSends.length === 0) return;
     const now = Date.now();
     let nextWakeMs = PENDING_SEND_TTL_MS + 250;
     for (const p of state.pendingSends) {
-      const graceRem = PENDING_WORKING_GRACE_MS - (now - p.createdAt);
       const ttlRem = PENDING_SEND_TTL_MS - (now - p.createdAt);
-      if (graceRem > 0 && graceRem < nextWakeMs) nextWakeMs = graceRem + 25;
       if (ttlRem > 0 && ttlRem < nextWakeMs) nextWakeMs = ttlRem + 25;
     }
     const timer = setTimeout(

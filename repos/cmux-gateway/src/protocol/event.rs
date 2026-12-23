@@ -129,6 +129,13 @@ pub enum AgentEvent {
         image_id: String,
         media_type: String,
     },
+    /// One image returned by a tool (browser/mobile screenshot, `Read` of an image file), placed right after
+    /// the tool's `ToolEnd`. Same opaque `image_id` scheme as `UserImage`, fetched via `mobile.chat.readImage`.
+    ToolImage {
+        tool_id: String,
+        image_id: String,
+        media_type: String,
+    },
     Thinking {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

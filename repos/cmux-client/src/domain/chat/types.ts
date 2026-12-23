@@ -14,6 +14,8 @@ export interface ToolCallItem {
   detail?: string;
   ok?: boolean;
   isEnd?: boolean;
+  /** Transcript image ids returned by this call (screenshots), fetched lazily via `mobile.chat.readImage`. */
+  images?: string[];
 }
 
 export interface QueuedMessage {

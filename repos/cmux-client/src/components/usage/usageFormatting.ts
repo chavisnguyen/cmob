@@ -49,6 +49,27 @@ export function windowLabel(minutes: number, fallback?: string): string {
   return fallback || "Quota";
 }
 
+export interface QuotaWindow {
+  label: string;
+  usedPercent: number;
+  tone: UsageTone;
+}
+
+/** The 5h and 7d windows of the provider behind `agentKind` (agent kinds and provider ids share names). */
+export function quotaWindowsForAgent(
+  providers: readonly ProviderUsage[] | undefined,
+  agentKind: string,
+): QuotaWindow[] {
+  const p = providers?.find((x) => x.provider === agentKind && x.status === "ok");
+  if (!p) return [];
+  return [p.session, p.weekly]
+    .filter((w) => w !== undefined)
+    .map((w) => {
+      const used = clampUsedPercent(w.used_percent);
+      return { label: windowLabel(w.window_minutes), usedPercent: used, tone: usageTone(used) };
+    });
+}
+
 export interface HeadlineUsage {
   provider: string;
   shortName: string;

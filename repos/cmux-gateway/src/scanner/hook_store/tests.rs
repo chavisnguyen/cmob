@@ -279,6 +279,20 @@
         let new_turn = claude_record(now - 5.0, &path, "UserPromptSubmit");
         assert_eq!(new_turn.live_lifecycle(), AgentLifecycleState::Working);
 
+        // Stop hook dropped, then Claude's 60 s idle nag lands as Notification/needsInput AFTER the end_turn:
+        // the turn is still finished, not waiting for an approval.
+        let mut nag = claude_record(now + 50.0, &path, "Notification");
+        nag.agent_lifecycle = Some("needsInput".into());
+        assert_eq!(nag.resolved_lifecycle(), AgentLifecycleState::Waiting);
+        assert_eq!(nag.live_lifecycle(), AgentLifecycleState::Done);
+
+        // a real permission Notification mid-turn (no end_turn yet) still waits
+        let tool = format!(r#"{{"type":"assistant","timestamp":"{}","message":{{"stop_reason":"tool_use","content":[{{"type":"tool_use","id":"t1","name":"Bash","input":{{}}}}]}}}}"#, iso(now - 10.0));
+        fs::write(&t, format!("{prompt}\n{tool}\n")).unwrap();
+        let mut ask = claude_record(now - 1.0, &path, "Notification");
+        ask.agent_lifecycle = Some("needsInput".into());
+        assert_eq!(ask.live_lifecycle(), AgentLifecycleState::Waiting);
+
         // interrupted with Esc => idle, not "working" and not "turn finished"
         let intr = format!(r#"{{"type":"user","interruptedMessageId":"x","timestamp":"{}","message":{{"role":"user","content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#, iso(now - 3.0));
         fs::write(&t, format!("{prompt}\n{intr}\n{{\"type\":\"cost-state\"}}\n")).unwrap();

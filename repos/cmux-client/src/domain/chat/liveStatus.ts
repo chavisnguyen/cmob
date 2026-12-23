@@ -1,42 +1,10 @@
 import type {
   AgentTurn,
   AwaitingInput,
-  BackgroundTaskEntry,
   StartupDialogInfo,
   SubagentEntry,
 } from "../../protocol/event";
 import type { ChatTimelineItem, LiveActivityLineState } from "./types";
-
-function hasWorkingChildWork(
-  turns: readonly AgentTurn[],
-  activeSubagents: readonly SubagentEntry[] = [],
-  activeBackgroundTasks: readonly BackgroundTaskEntry[] = [],
-): boolean {
-  const stateByKey = new Map<string, string>();
-  for (const a of activeSubagents) {
-    stateByKey.set(`agent:${a.id}`, a.state);
-  }
-  for (const t of activeBackgroundTasks) {
-    stateByKey.set(`bg:${t.id}`, t.state);
-  }
-  for (const turn of turns) {
-    for (const ev of turn.events) {
-      if (ev.kind === "subagents") {
-        for (const a of ev.agents) {
-          stateByKey.set(`agent:${a.id}`, a.state);
-        }
-      } else if (ev.kind === "background-tasks") {
-        for (const t of ev.tasks) {
-          stateByKey.set(`bg:${t.id}`, t.state);
-        }
-      }
-    }
-  }
-  for (const st of stateByKey.values()) {
-    if (st === "working") return true;
-  }
-  return false;
-}
 
 function lastTurnEndedWithDone(turns: readonly AgentTurn[]): boolean {
   if (turns.length === 0) return false;
@@ -50,44 +18,81 @@ function lastTurnEndedWithDone(turns: readonly AgentTurn[]): boolean {
   return false;
 }
 
+function lastTurnInterrupted(turns: readonly AgentTurn[]): boolean {
+  const last = turns[turns.length - 1];
+  const ev = last?.events[last.events.length - 1];
+  return ev?.kind === "status" && ev.text === "Interrupted";
+}
+
+/** Timestamp of the latest user prompt: the start of the current turn ("epoch" in Orca). */
+function currentTurnStartedAt(turns: readonly AgentTurn[]): number | null {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i].role === "user") return turns[i].timestamp ?? null;
+  }
+  return null;
+}
+
 /**
- * Reconciles whether the session is actively working:
- * - False when blocked on `startupDialog` or `effectiveAwaiting`
- * - True during `withinGrace` (fresh optimistic user send awaiting transcript echo)
- * - False when `snapshotConfirmed === false` (unconfirmed cached snapshot)
- * - False when the latest assistant turn ends with a settled `done` event and no subagents/tasks
- *   are still `"working"`
+ * A subagent started in the current turn that is still running. Orca keeps the chat working for these after the
+ * lead's Stop, but only for the current epoch, so a stale roster from an earlier turn cannot hold it
+ * (`ref/orca/src/shared/native-chat/transcript/streaming/native-chat-live-status.ts:103-114,147-150`).
+ * Background shells are excluded: they are `monitoring`, never chat-working (same file `:100`).
+ */
+function hasCurrentTurnWorkingSubagent(
+  turns: readonly AgentTurn[],
+  activeSubagents: readonly SubagentEntry[],
+): boolean {
+  const epoch = currentTurnStartedAt(turns);
+  const latest = new Map<string, SubagentEntry>();
+  for (const a of activeSubagents) latest.set(a.id, a);
+  for (const t of turns) {
+    for (const ev of t.events) {
+      if (ev.kind === "subagents") for (const a of ev.agents) latest.set(a.id, a);
+    }
+  }
+  for (const a of latest.values()) {
+    if (a.state !== "working") continue;
+    if (epoch == null || (a.started_at != null && a.started_at >= epoch)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the chat shows the agent as working (Stop button, live activity line), ported from Orca's
+ * `mergeNativeChatLiveSession` / `liveStatusOverride` (`native-chat-live-status.ts:44-188`) and mobile Stop
+ * suppression (`mobile/.../use-mobile-native-chat-terminal-turn.ts:93-124`):
+ * - a startup dialog or a pending approval/question is "waiting", not working;
+ * - after the user taps Stop the chat stops showing working at once (`stopSuppressed`), whatever the hooks say;
+ * - an interrupted turn ends the aggregate turn even if child status still reports work;
+ * - a subagent started in this turn keeps it working after the lead finished;
+ * - otherwise the gateway's lifecycle decides, with the transcript's `done` settling a dropped Stop hook.
+ * Pending sends never make the chat working (Orca terminal turn `:70`); the echo bubble shows the send.
  */
 export function computeEffectivelyWorking(params: {
   isWorking: boolean;
-  withinGrace?: boolean;
   snapshotConfirmed?: boolean;
   startupDialog?: StartupDialogInfo | null;
   effectiveAwaiting?: AwaitingInput | null;
   turns: readonly AgentTurn[];
   activeSubagents?: readonly SubagentEntry[];
-  activeBackgroundTasks?: readonly BackgroundTaskEntry[];
+  stopSuppressed?: boolean;
 }): boolean {
   const {
     isWorking,
-    withinGrace = false,
     snapshotConfirmed = true,
     startupDialog = null,
     effectiveAwaiting = null,
     turns,
     activeSubagents = [],
-    activeBackgroundTasks = [],
+    stopSuppressed = false,
   } = params;
 
   if (startupDialog || effectiveAwaiting) return false;
-  if (withinGrace) return true;
-  if (!snapshotConfirmed) return false;
-  if (hasWorkingChildWork(turns, activeSubagents, activeBackgroundTasks)) return true;
+  if (!snapshotConfirmed || stopSuppressed) return false;
+  if (lastTurnInterrupted(turns)) return false;
+  if (hasCurrentTurnWorkingSubagent(turns, activeSubagents)) return true;
   if (!isWorking) return false;
-  if (lastTurnEndedWithDone(turns)) {
-    return false;
-  }
-  return true;
+  return !lastTurnEndedWithDone(turns);
 }
 
 function tailHasInlineLiveIndicator(timeline: readonly ChatTimelineItem[]): boolean {
@@ -103,24 +108,15 @@ function tailHasInlineLiveIndicator(timeline: readonly ChatTimelineItem[]): bool
 /**
  * Computes `LiveActivityLineState` (`visible`, `activityText`, `stopping`), suppressing the
  * redundant bottom `Thinking…` spinner whenever the tail block is already an inline pulsing
- * `live` Reasoning or WorkRun row (unless `isStopping` is true).
+ * `live` Reasoning or WorkRun row.
  */
 export function selectLiveActivityLine(params: {
   effectivelyWorking: boolean;
   isSubmitting: boolean;
-  isStopping: boolean;
   activityText: string | null;
   timeline: readonly ChatTimelineItem[];
 }): LiveActivityLineState {
-  const { effectivelyWorking, isSubmitting, isStopping, activityText, timeline } = params;
-
-  if (isStopping && (effectivelyWorking || isSubmitting)) {
-    return {
-      visible: true,
-      activityText: "Stopping…",
-      stopping: true,
-    };
-  }
+  const { effectivelyWorking, isSubmitting, activityText, timeline } = params;
 
   if (!effectivelyWorking && !isSubmitting) {
     return {

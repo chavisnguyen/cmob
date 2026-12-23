@@ -30,3 +30,7 @@ secrets/*
 # Vite+ cache
 .vite-plus/
 .vite/
+
+# Playwright E2E output
+test-results/
+playwright-report/

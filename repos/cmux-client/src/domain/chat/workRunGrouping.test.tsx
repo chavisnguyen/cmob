@@ -172,7 +172,7 @@ describe("toolPairing, workRunGrouping, dockSelector & stores", () => {
     }
   });
 
-  it("suppresses redundant bottom Thinking… spinner when tail block is an inline live row unless stopping", () => {
+  it("suppresses redundant bottom Thinking… spinner when tail block is an inline live row, and hides working once Stop is tapped", () => {
     const liveReasoningTurn: AgentTurn = {
       id: "t-1",
       surface_id: "s-1",
@@ -195,11 +195,9 @@ describe("toolPairing, workRunGrouping, dockSelector & stores", () => {
       activityText: "Thinking…",
       isStopping: true,
     });
-    expect(vmStopping.liveActivity).toEqual({
-      visible: true,
-      activityText: "Stopping…",
-      stopping: true,
-    });
+    // Orca Stop suppression: tapping Stop hides working at once instead of a "Stopping…" spinner.
+    expect(vmStopping.effectivelyWorking).toBe(false);
+    expect(vmStopping.liveActivity.visible).toBe(false);
 
     // Settled `done` tail stops working when no subagents are active
     const settledDoneTurn: AgentTurn = {

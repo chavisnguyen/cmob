@@ -151,6 +151,10 @@ pub fn is_claude_synthetic_no_response_assistant(msg: &serde_json::Value) -> boo
     joined.eq_ignore_ascii_case("No response requested.")
 }
 
+fn is_image_block(b: &serde_json::Value) -> bool {
+    b.get("type").and_then(|t| t.as_str()) == Some("image")
+}
+
 pub fn parse_line(
     raw_val: serde_json::Value,
     surface_id: &str,
@@ -214,6 +218,9 @@ pub fn parse_line(
                 .and_then(|m| m.get("content"))
                 .and_then(|c| c.as_array());
             let mut had_tool_result = false;
+            let line_uuid = val.get("uuid").and_then(|u| u.as_str()).filter(|u| !u.is_empty());
+            // Image ids index the line's images in `transcript_image::line_image_blocks` order: top-level first.
+            let mut image_idx = blocks.into_iter().flatten().filter(|b| is_image_block(b)).count();
 
             for block in blocks.into_iter().flatten() {
                 if block.get("type").and_then(|t| t.as_str()) == Some("tool_result") {
@@ -223,6 +230,28 @@ pub fn parse_line(
                         .and_then(|i| i.as_str())
                         .unwrap_or("tool")
                         .to_string();
+                    let mut tool_images: Vec<AgentEvent> = Vec::new();
+                    for img in block
+                        .get("content")
+                        .and_then(|c| c.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| is_image_block(b))
+                    {
+                        if let Some(uuid) = line_uuid
+                            && let Some(media_type) = img
+                                .pointer("/source/media_type")
+                                .and_then(|m| m.as_str())
+                                .filter(|m| m.starts_with("image/"))
+                        {
+                            tool_images.push(AgentEvent::ToolImage {
+                                tool_id: tool_id.clone(),
+                                image_id: format!("{uuid}#{image_idx}"),
+                                media_type: media_type.to_string(),
+                            });
+                        }
+                        image_idx += 1;
+                    }
                     let detail = match block.get("content") {
                         Some(serde_json::Value::String(t)) => Some(t.clone()),
                         Some(serde_json::Value::Array(items)) => {
@@ -356,6 +385,7 @@ pub fn parse_line(
                             detail,
                             ok,
                         });
+                        turn.events.extend(tool_images);
                     } else if let Some(ct) = current_turn.as_mut()
                         && let Some(AgentEvent::AwaitingInput(ai)) = ct
                             .events
@@ -918,5 +948,24 @@ mod image_tests {
             r#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}}]}}"#,
         ]);
         assert_eq!(without[0].events, vec![AgentEvent::User { text: "[Image #1]".into() }]);
+    }
+
+    #[test]
+    fn tool_result_screenshots_become_tool_image_refs() {
+        let turns = parse(&[
+            r#"{"type":"assistant","uuid":"a-1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"mcp__browser__computer","input":{"action":"screenshot"}}]}}"#,
+            r#"{"type":"user","uuid":"r-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"Took a screenshot"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"QUJD"}}]}]}}"#,
+        ]);
+        let events = &turns.last().unwrap().events;
+        let end = events.iter().position(|e| matches!(e, AgentEvent::ToolEnd { .. })).unwrap();
+        assert_eq!(
+            events[end + 1],
+            AgentEvent::ToolImage {
+                tool_id: "toolu_1".into(),
+                image_id: "r-1#0".into(),
+                media_type: "image/jpeg".into()
+            }
+        );
+        assert!(!serde_json::to_string(events).unwrap().contains("QUJD"));
     }
 }

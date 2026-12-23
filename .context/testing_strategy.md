@@ -106,3 +106,9 @@ Adopting Orca's golden scenario recording standard ([`ref/orca/mobile/src/test-s
 | **Mock cmux Backend & State** | `ref/cmux-pocket/crates/cmux-pocket-cmux/src/mock.rs:1-50` | Eliminates need to run cmux in CI; enables fast, reproducible tests. |
 | **RPC Scenario & Golden Replay** | `ref/orca/mobile/src/test-support/rpc-recording/README.md:1-100` | Provides deterministic replay for complex agent turn sequences. |
 | **Antigravity Event Normalizer** | `ref/orca/src/shared/agent-hook-listener/providers/antigravity-events.ts:13-110` | Robust handling of `ask_question`, `ask_permission`, and sub-agents. |
+
+## E2E (2026-12-23)
+- `repos/cmux-client/e2e/`, Playwright, projects `iphone-webkit` (iPhone 15) and `android-chromium` (Pixel 7). Run: `cd repos/cmux-client && pnpm e2e` (also in `scripts/test.sh` and CI).
+- The PWA is built and served by `vp preview` on :4310 (outside `isStaticHostOrigin`'s dev ports, so it dials same-origin `/ws`). `e2e/mockGateway.ts` intercepts that socket with `page.routeWebSocket` and speaks the real wire protocol (auth -> `auth_ok`, JSON-RPC results/errors, `mobile.chat.update` pushes), so tests exercise the real transport, reducers and UI and can script lifecycle transitions.
+- Practice: a bug-fix test must be shown to fail on the pre-fix code (`git stash push -- src`) before it counts.
+- Not covered: the real gateway/cmux (needs a cmux socket), the physical iOS keyboard (simulated via `--app-height`).

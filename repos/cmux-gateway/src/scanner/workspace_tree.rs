@@ -299,9 +299,15 @@ impl WorkspaceTreeBuilder {
                             runtime.forget_remembered_agent(&surf_id);
                             None
                         } else {
+                            // Remembered identity only: no current hook evidence, so never a stale "running"
+                            // (Orca decays evidence-less rows instead of keeping their last state).
                             runtime
                                 .remembered_surface_agent(&surf_id)
                                 .filter(still_alive)
+                                .map(|mut a| {
+                                    a.status = "idle".to_string();
+                                    a
+                                })
                         };
 
                         let agent_info = agent_info.map(|mut a| {

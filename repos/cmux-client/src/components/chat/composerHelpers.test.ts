@@ -50,19 +50,17 @@ describe("message queue", () => {
 
   const idle = {
     queueLength: 1,
-    isWorking: false,
     isSubmitting: false,
     lifecycle: "idle",
     needsAnswer: false,
   };
-  it("drains only when the agent is idle and nothing needs an answer", () => {
+  it("drains unless a send is in flight or an approval/question is open", () => {
     expect(canDrain(idle)).toBe(true);
     expect(canDrain({ ...idle, queueLength: 0 })).toBe(false);
-    expect(canDrain({ ...idle, isWorking: true })).toBe(false);
     expect(canDrain({ ...idle, isSubmitting: true })).toBe(false);
     expect(canDrain({ ...idle, needsAnswer: true })).toBe(false);
     expect(canDrain({ ...idle, lifecycle: "waiting" })).toBe(false);
-    expect(canDrain({ ...idle, lifecycle: "working" })).toBe(false);
+    expect(canDrain({ ...idle, lifecycle: "working" })).toBe(true);
     expect(canDrain({ ...idle, lifecycle: "done" })).toBe(true);
   });
 

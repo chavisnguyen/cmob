@@ -26,18 +26,20 @@ export function removeQueued(queue: readonly QueuedMessage[], id: string): Queue
 
 export interface DrainState {
   queueLength: number;
-  isWorking: boolean;
   isSubmitting: boolean;
   lifecycle: string | undefined;
   needsAnswer: boolean;
 }
 
-/** True when the head of the queue may be sent now. */
+/**
+ * True when the head of the queue may be sent now. Only an open approval/question holds messages: typing into
+ * one could pick an option. A working agent does not: its TUI holds mid-turn input, as Orca relies on
+ * (`ref/orca/mobile/src/session/native-chat/transcript/sending/use-mobile-native-chat-message-send.ts:200-201`).
+ */
 export function canDrain(s: DrainState): boolean {
   if (s.queueLength === 0) return false;
-  if (s.isWorking || s.isSubmitting || s.needsAnswer) return false;
-  if (s.lifecycle === "waiting" || s.lifecycle === "working") return false;
-  return true;
+  if (s.isSubmitting || s.needsAnswer) return false;
+  return s.lifecycle !== "waiting";
 }
 
 /** How long the agent must stay idle before the next queued message goes out. */

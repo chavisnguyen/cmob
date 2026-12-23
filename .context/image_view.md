@@ -11,6 +11,12 @@
 - Client: `protocol/event.ts` (`user-image`), `domain/chat/chatViewModel.ts` (`images`, drops the badge when real images exist), `components/chat/{ChatImages,chatImageCache,ChatImageContext}.ts(x)` (lazy fetch when scrolled near, 24-entry cache, lightbox via portal), provider in `views/SurfaceDetailView.tsx`. Optimistic previews of just-sent images use the same tappable thumbnail.
 - E2E (own gateway on :18099, real sessions): 3 sessions with 3/2/1 images; `readImage` returned a real JPEG (152 835 bytes, magic `ffd8ffe0`); unknown id → "Image not found…", malformed id → "Invalid image id.".
 
+## Tool-result images (2026-12-23)
+- Measured on this machine's 83 newest Claude transcripts: 1289 images inside `tool_result.content[]` (all `source.type: base64`, jpeg 910 / png 379, base64 median 58 K, max 680 K chars, none over the 1.5 M cap), from browser/mobile screenshot MCP tools and `Read` of image files. Assistant markdown `![](…)`: 0.
+- `AgentEvent::ToolImage { tool_id, image_id, media_type }` is pushed right after the tool's `ToolEnd` (`providers/claude.rs`). Ids index the line's images in `transcript_image::line_image_blocks` order (top-level prompt images first, then images nested in `tool_result` blocks), so existing prompt-image ids are unchanged.
+- Client: `tool-image` attaches to the paired `ToolCallItem.images` (`domain/chat/toolPairing.ts`); `MobileNativeChatToolRun` shows them per tool when expanded and the run's last 4 when collapsed.
+- Verified: every `ToolImage` in the last 500 turns of 26 real transcripts resolved through `read_claude_image` (613 ok, 0 failed). Tests: `tool_result_screenshots_become_tool_image_refs`, `reads_images_nested_in_tool_results`, client `tool screenshots`.
+
 ## Not done
-- Images referenced by path (agent screenshots, markdown `![](path)`): would reuse the `mobile.file.read` containment rules with image extensions.
-- Codex/Antigravity/OpenCode prompt images; images inside tool results.
+- Images referenced by path (markdown `![](path)`, image paths in prose): 0 occurrences measured, would reuse the `mobile.file.read` containment rules with image extensions.
+- Codex/Antigravity/OpenCode prompt or tool images.

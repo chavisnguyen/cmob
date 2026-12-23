@@ -32,6 +32,9 @@ export function computeTurnDigest(turn: AgentTurn): string {
       case "user-image":
         h = hashStringFnv1a(h, `${ev.image_id}:${ev.media_type}`);
         break;
+      case "tool-image":
+        h = hashStringFnv1a(h, `${ev.tool_id}:${ev.image_id}:${ev.media_type}`);
+        break;
       case "thinking":
         h = hashStringFnv1a(h, `${ev.duration_secs ?? -1}:${ev.text.length}:${ev.text}`);
         break;
@@ -95,6 +98,12 @@ function eventsEqual(a: AgentEvent, b: AgentEvent): boolean {
     case "user-image": {
       const bi = b as typeof a;
       return a.image_id === bi.image_id && a.media_type === bi.media_type;
+    }
+    case "tool-image": {
+      const bi = b as typeof a;
+      return (
+        a.tool_id === bi.tool_id && a.image_id === bi.image_id && a.media_type === bi.media_type
+      );
     }
     case "thinking": {
       const bt = b as typeof a;

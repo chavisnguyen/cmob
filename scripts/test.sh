@@ -19,4 +19,8 @@ vp check
 vp test --run
 success "Client checks and unit tests passed."
 
+info "Running Client E2E (Playwright: iPhone WebKit + Android Chromium)..."
+npx playwright test
+success "Client E2E passed."
+
 success "All test suites passed!"
