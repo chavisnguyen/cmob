@@ -1,7 +1,7 @@
 class Cmob < Formula
   desc "Watch and control your cmux terminals and coding agents from a phone"
   homepage "https://github.com/chavisnguyen/cmob"
-  version "1.0.15"
+  version "1.0.16"
   license "MIT"
 
   # This file is generated from packaging/homebrew/cmob.rb.template by the
@@ -18,8 +18,8 @@ class Cmob < Formula
   depends_on arch: :arm64
   # The release binary links Homebrew's libssl/libcrypto (web-push -> ece, isahc); check with `otool -L`.
   depends_on "openssl@4"
-  url "https://github.com/chavisnguyen/cmob/releases/download/v1.0.15/cmob-macos-arm64"
-  sha256 "16f2cfc561f4c7b918149c61efa26710a9318eed702ac328ad565394660f077b"
+  url "https://github.com/chavisnguyen/cmob/releases/download/v1.0.16/cmob-macos-arm64"
+  sha256 "7441b8456d24d41418678c1d207345b9c87957d6525088bd8cbc4b115a14f4cb"
 
   def install
     # asset = Hardware::CPU.arm? ? "cmob-macos-arm64" : "cmob-macos-x64"
