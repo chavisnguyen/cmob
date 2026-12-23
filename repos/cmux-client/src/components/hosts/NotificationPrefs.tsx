@@ -101,21 +101,17 @@ export function NotificationPrefs(): ReactElement {
     <div className="space-y-5">
       {endpoint && (
         <section className="space-y-2">
-          <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-dim">
-            Push Notification Categories
-          </h3>
-          <div className="space-y-2">
+          <h3 className="text-[13px] font-medium text-muted">Lock-screen alerts</h3>
+          <div className="divide-y divide-line-strong/60">
             {categories.map((c) => (
               <label
                 key={c}
-                className="flex items-center justify-between gap-3 min-h-[40px] rounded-lg bg-bg hover:bg-surface/60 border border-line px-3 py-2 transition-colors cursor-pointer"
+                className="flex items-center justify-between gap-3 min-h-[52px] py-2 cursor-pointer"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-medium text-fg">
-                    {PUSH_CATEGORY_LABELS[c] ?? c}
-                  </div>
+                  <div className="text-[14px] text-fg">{PUSH_CATEGORY_LABELS[c] ?? c}</div>
                   {PUSH_CATEGORY_DESCRIPTIONS[c] && (
-                    <div className="text-[11px] text-dim mt-0.5">
+                    <div className="text-[12px] text-dim mt-0.5">
                       {PUSH_CATEGORY_DESCRIPTIONS[c]}
                     </div>
                   )}
@@ -124,50 +120,48 @@ export function NotificationPrefs(): ReactElement {
                   type="checkbox"
                   checked={!muted.includes(c)}
                   onChange={(e) => void changePushCategory(c, e.target.checked)}
-                  className="w-4 h-4 rounded accent-fg cursor-pointer shrink-0"
+                  className="w-5 h-5 rounded accent-accent cursor-pointer shrink-0"
                 />
               </label>
             ))}
           </div>
-          {error && <p className="text-[12px] text-rose-400">{error}</p>}
+          {error && <p className="text-[12px] text-status-err">{error}</p>}
         </section>
       )}
 
       <section className="space-y-2">
-        <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-dim">
-          In-App &amp; Browser Alerts
-        </h3>
-        <div className="space-y-2">
+        <h3 className="text-[13px] font-medium text-muted">While the app is open</h3>
+        <div className="divide-y divide-line-strong/60">
           {[
             {
               key: "inAppToast" as const,
-              label: "In-App Toast Banners",
-              desc: "Show floating alert banners inside the app when agents need attention",
+              label: "Banners in the app",
+              desc: "When an agent needs you",
             },
             {
               key: "desktopBrowserNotif" as const,
-              label: "Browser Alerts When Hidden",
-              desc: "Show system browser notification when this tab is in the background",
+              label: "Browser alerts",
+              desc: "When this app is in the background",
             },
             {
               key: "suppressWhileViewing" as const,
-              label: "Silence Active Session Alerts",
-              desc: "Mute alerts for the terminal surface currently displayed on screen",
+              label: "Quiet for the open tab",
+              desc: "No alerts for the tab you are looking at",
             },
           ].map(({ key, label, desc }) => (
             <label
               key={key}
-              className="flex items-center justify-between gap-3 min-h-[40px] rounded-lg bg-bg hover:bg-surface/60 border border-line px-3 py-2 transition-colors cursor-pointer"
+              className="flex items-center justify-between gap-3 min-h-[52px] py-2 cursor-pointer"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium text-fg">{label}</div>
-                <div className="text-[11px] text-dim mt-0.5">{desc}</div>
+                <div className="text-[14px] text-fg">{label}</div>
+                <div className="text-[12px] text-dim mt-0.5">{desc}</div>
               </div>
               <input
                 type="checkbox"
                 checked={localPrefs[key]}
                 onChange={(e) => updateLocalPref(key, e.target.checked)}
-                className="w-4 h-4 rounded accent-fg cursor-pointer shrink-0"
+                className="w-5 h-5 rounded accent-accent cursor-pointer shrink-0"
               />
             </label>
           ))}

@@ -200,17 +200,17 @@ export async function handleDemoRpc<T = unknown>(
       return {
         devices: [
           {
-            device_id: "demo-iphone",
+            id: "demo-iphone",
             label: "iPhone 15 Pro · Safari (Current)",
             created_at: Math.floor(Date.now() / 1000) - 3600,
-            last_seen_secs: 5,
+            last_seen: Math.floor(Date.now() / 1000) - 5,
             current: true,
           },
           {
-            device_id: "demo-ipad",
+            id: "demo-ipad",
             label: "iPad Pro · Safari",
             created_at: Math.floor(Date.now() / 1000) - 86400,
-            last_seen_secs: 1420,
+            last_seen: Math.floor(Date.now() / 1000) - 1420,
             current: false,
           },
         ],

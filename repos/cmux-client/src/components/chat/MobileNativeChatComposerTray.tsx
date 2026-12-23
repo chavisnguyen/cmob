@@ -137,9 +137,7 @@ const BackgroundWorkStrip = memo(function BackgroundWorkStrip({
         <div className="px-3 pb-2.5 pt-1.5 border-t border-line max-h-44 overflow-y-auto scrollbar-sleek space-y-2">
           {work.groups.map((group) => (
             <div key={group.kind} className="space-y-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-dim">
-                {group.label}
-              </div>
+              <div className="text-[10px] font-semibold text-dim">{group.label}</div>
               {group.items.map((item) => {
                 const isRunning = item.state === "working";
                 return (

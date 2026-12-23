@@ -6,6 +6,7 @@ import { AgentIcon } from "../common/AgentIcon";
 import { SpendSection } from "./SpendSection";
 import {
   clampUsedPercent,
+  groupUsageBuckets,
   formatResetCountdown,
   formatUpdatedAgo,
   usageTone,
@@ -27,13 +28,11 @@ const TEXT_CLASS: Record<UsageTone, string> = {
 
 function UsageMeterRow({
   label,
-  sublabel,
   usedPercent,
   resetsAt,
   now,
 }: {
   label: string;
-  sublabel?: string;
   usedPercent: number;
   resetsAt?: number;
   now: number;
@@ -46,22 +45,19 @@ function UsageMeterRow({
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <span className="text-[12.5px] font-medium text-fg-soft">{label}</span>
-          {sublabel && <p className="text-[11px] text-dim truncate">{sublabel}</p>}
+          <span className="text-[13.5px] font-medium text-fg">{label}</span>
+          {resetText && <span className="ml-2 text-[12px] text-dim">{resetText}</span>}
         </div>
-        <span
-          className={`text-[12px] font-mono tabular-nums font-medium shrink-0 ${TEXT_CLASS[tone]}`}
-        >
-          {used}%
+        <span className={`text-[13px] tabular-nums font-medium shrink-0 ${TEXT_CLASS[tone]}`}>
+          {used}% used
         </span>
       </div>
-      <div className="h-1 w-full rounded-full bg-raised overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-raised overflow-hidden">
         <div
           className={`h-full rounded-full transition-[width] duration-300 ease-out ${BAR_CLASS[tone]}`}
           style={{ width: `${used}%` }}
         />
       </div>
-      {resetText && <div className="text-[11px] text-dim font-mono">{resetText}</div>}
     </div>
   );
 }
@@ -70,24 +66,21 @@ function ProviderUsageCard({ provider, now }: { provider: ProviderUsage; now: nu
   const hasBuckets = Boolean(provider.buckets && provider.buckets.length > 0);
 
   return (
-    <div className="rounded-xl bg-sidebar border border-line p-4 space-y-3">
+    <div className="rounded-xl bg-surface p-3.5 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-md bg-surface border border-line flex items-center justify-center shrink-0">
-            <AgentIcon kind={provider.provider} size={15} />
-          </div>
+          <AgentIcon kind={provider.provider} size={20} className="shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-[13.5px] font-semibold text-fg truncate">
+              <h2 className="text-[14.5px] font-semibold text-fg truncate">
                 {provider.display_name}
               </h2>
               {provider.plan_type && (
-                <span className="px-1.5 py-0.2 rounded bg-raised text-[10px] font-mono uppercase tracking-wider text-muted">
+                <span className="px-1.5 py-0.2 rounded bg-raised text-[10px] font-mono text-muted">
                   {provider.plan_type}
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-dim">{formatUpdatedAgo(provider.updated_at, now)}</p>
           </div>
         </div>
         {provider.status === "error" && (
@@ -102,16 +95,22 @@ function ProviderUsageCard({ provider, now }: { provider: ProviderUsage; now: nu
       )}
 
       {hasBuckets ? (
-        <div className="space-y-3 pt-0.5">
-          {provider.buckets?.map((b) => (
-            <UsageMeterRow
-              key={b.id}
-              label={b.name}
-              sublabel={b.group_description}
-              usedPercent={b.used_percent}
-              resetsAt={b.resets_at}
-              now={now}
-            />
+        <div className="space-y-4">
+          {groupUsageBuckets(provider.buckets ?? []).map((g) => (
+            <div key={g.name} className="space-y-2.5">
+              <p className="text-[12.5px] text-muted" title={g.description}>
+                {g.name}
+              </p>
+              {g.buckets.map((b) => (
+                <UsageMeterRow
+                  key={b.id}
+                  label={windowLabel(b.window_minutes, b.window_name)}
+                  usedPercent={b.used_percent}
+                  resetsAt={b.resets_at}
+                  now={now}
+                />
+              ))}
+            </div>
           ))}
         </div>
       ) : (
@@ -224,8 +223,8 @@ export function UsageBody({
 type UsageSection = "usage" | "codeburn";
 
 const USAGE_SECTIONS: { id: UsageSection; label: string; Icon: typeof Gauge }[] = [
-  { id: "usage", label: "Usage", Icon: Gauge },
-  { id: "codeburn", label: "Codeburn", Icon: Flame },
+  { id: "usage", label: "Limits", Icon: Gauge },
+  { id: "codeburn", label: "Spend", Icon: Flame },
 ];
 
 function UsageSectionTabs({
@@ -236,11 +235,11 @@ function UsageSectionTabs({
   onChange: (next: UsageSection) => void;
 }) {
   return (
-    <div className="px-4 lg:px-8 pt-3 shrink-0">
+    <div className="px-4 lg:px-8 lg:pt-3 shrink-0">
       <div
         role="tablist"
         aria-label="Usage sections"
-        className="grid grid-cols-2 gap-0.5 rounded-lg bg-sidebar border border-line p-0.5"
+        className="grid grid-cols-2 gap-0.5 rounded-[10px] bg-surface p-0.5"
       >
         {USAGE_SECTIONS.map(({ id, label, Icon }) => (
           <button
@@ -249,8 +248,8 @@ function UsageSectionTabs({
             role="tab"
             aria-selected={value === id}
             onClick={() => onChange(id)}
-            className={`h-8 rounded-md inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium transition-colors ${
-              value === id ? "bg-raised text-fg" : "text-muted hover:text-fg"
+            className={`h-10 lg:h-8 rounded-lg inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium transition-colors ${
+              value === id ? "bg-line-strong text-fg" : "text-muted hover:text-fg"
             }`}
           >
             <Icon className="w-3.5 h-3.5" />
@@ -290,9 +289,9 @@ export function UsageView({
   return (
     <div className="flex flex-col h-full w-full max-w-4xl mx-auto bg-bg text-fg">
       {!hideHeader && (
-        <header className="flex items-center justify-between px-4 h-[40px] bg-bg border-b border-line shrink-0">
+        <header className="flex items-center justify-between px-4 h-[44px] bg-bg shrink-0">
           <div className="flex items-baseline gap-2 min-w-0">
-            <h1 className="text-[13.5px] font-semibold tracking-tight text-fg">Usage</h1>
+            <h1 className="text-[15px] font-semibold text-fg">Usage</h1>
             <p className="text-[11.5px] text-dim truncate">
               {hostName}
               {snapshot ? ` · ${formatUpdatedAgo(snapshot.updated_at, now)}` : ""}
@@ -303,7 +302,7 @@ export function UsageView({
               type="button"
               onClick={onRefresh}
               disabled={connState !== "connected" || refreshing || loading}
-              className="w-7 h-7 rounded-[6px] hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40"
+              className="w-10 h-10 -mr-2 rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40"
               title="Refresh usage"
               aria-label="Refresh usage"
             >
@@ -314,7 +313,7 @@ export function UsageView({
       )}
       <UsageSectionTabs value={section} onChange={setSection} />
 
-      <div className="flex-1 overflow-y-auto scrollbar-sleek px-4 lg:px-8 py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] select-text">
+      <div className="flex-1 overflow-y-auto scrollbar-sleek px-4 lg:px-8 py-3 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] select-text">
         {hideHeader && (
           <div className="flex items-center justify-between mb-4">
             <div className="text-[12px] text-muted">

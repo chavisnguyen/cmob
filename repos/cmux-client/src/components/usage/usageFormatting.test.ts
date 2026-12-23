@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ProviderUsage } from "../../protocol/rpc";
 import {
+  groupUsageBuckets,
   formatResetCountdown,
   formatUpdatedAgo,
   headlineUsageForProvider,
@@ -103,5 +104,26 @@ describe("quotaWindowsForAgent", () => {
     expect(quotaWindowsForAgent([claude], "kiro")).toEqual([]);
     expect(quotaWindowsForAgent([{ ...claude, status: "unavailable" }], "claude")).toEqual([]);
     expect(quotaWindowsForAgent(undefined, "claude")).toEqual([]);
+  });
+});
+
+describe("groupUsageBuckets", () => {
+  it("groups by model family in provider order; rows are labelled by window, not agy's 'Remaining'", () => {
+    const bucket = (id: string, group: string, window_minutes: number) => ({
+      id,
+      group,
+      name: `${group} · Five Hour Limit Remaining`,
+      window_minutes,
+      used_percent: 21,
+    });
+    const groups = groupUsageBuckets([
+      bucket("a", "Gemini", 300),
+      bucket("b", "Claude", 300),
+      bucket("c", "Gemini", 10_080),
+    ]);
+    expect(groups.map((g) => [g.name, g.buckets.map((b) => b.id)])).toEqual([
+      ["Gemini", ["a", "c"]],
+      ["Claude", ["b"]],
+    ]);
   });
 });

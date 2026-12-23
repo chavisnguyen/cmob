@@ -42,6 +42,7 @@ export interface MobileWorkspaceShellProps {
   onRefreshWorkspaces: () => void;
   onSelectWorkspace: (ws: WorkspaceNode) => void;
   onSelectSurface: (surf: SurfaceNode) => void;
+  onOpenSurface: (surf: SurfaceNode) => void;
   onBackToWorkspaces: () => void;
   onBackToSurfaces: () => void;
   onOpenPairModal: () => void;
@@ -71,6 +72,7 @@ export function MobileWorkspaceShell({
   onRefreshWorkspaces,
   onSelectWorkspace,
   onSelectSurface,
+  onOpenSurface,
   onBackToWorkspaces,
   onBackToSurfaces,
   onOpenPairModal,
@@ -93,6 +95,7 @@ export function MobileWorkspaceShell({
                 syncing={syncing}
                 onRefresh={onRefreshWorkspaces}
                 onSelectWorkspace={onSelectWorkspace}
+                onOpenSurface={onOpenSurface}
                 hostsCount={hosts.length}
                 connState={connState}
                 onPairHost={onOpenPairModal}

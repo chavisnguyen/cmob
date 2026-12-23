@@ -66,15 +66,15 @@ function ModeSegmentedToggle({
     `flex items-center justify-center ${
       compact
         ? "h-[22px] px-2 rounded-[4px] text-[11px]"
-        : "h-[26px] px-2.5 rounded-[5px] text-[12px]"
+        : "h-[32px] px-3 rounded-[7px] text-[13px]"
     } font-medium transition-colors ${
       selected
-        ? "bg-accent/18 text-accent-soft border border-accent/30"
+        ? "bg-line-strong text-fg border border-transparent"
         : "text-muted hover:text-fg-soft border border-transparent"
     }`;
 
   return (
-    <div className="flex items-center p-[2px] rounded-[6px] bg-sidebar border border-line shrink-0">
+    <div className="flex items-center p-[2px] rounded-[9px] bg-surface shrink-0">
       <button
         type="button"
         onClick={() => onSelectMode("chat")}
@@ -87,7 +87,7 @@ function ModeSegmentedToggle({
         onClick={() => onSelectMode("terminal")}
         className={btnCls(activeMode === "terminal")}
       >
-        Term
+        {compact ? "Term" : "Terminal"}
       </button>
     </div>
   );
@@ -197,7 +197,7 @@ export function SurfaceDetailHeader({
         <button
           type="button"
           onClick={onBack}
-          className="w-9 h-9 rounded-lg hover:bg-raised active:opacity-75 text-fg flex items-center justify-center transition-colors shrink-0"
+          className="w-10 h-10 rounded-lg hover:bg-raised active:bg-raised text-fg flex items-center justify-center transition-colors shrink-0"
           title={`Back to ${workspace.title}`}
           aria-label={`Back to ${workspace.title}`}
         >
@@ -211,7 +211,7 @@ export function SurfaceDetailHeader({
           className="min-w-0 flex-1 pr-1 text-left rounded-md active:opacity-75 disabled:active:opacity-100"
           aria-label={`Switch tab (current: ${surface.title})`}
         >
-          <h1 className="text-[14px] font-semibold text-fg truncate leading-tight flex items-center gap-1">
+          <h1 className="text-[15px] font-semibold text-fg truncate leading-tight flex items-center gap-1">
             <span className="truncate">{displaySurfaceTitle(surface.title)}</span>
             {allSurfaces && allSurfaces.length > 1 && (
               <>
@@ -253,18 +253,18 @@ export function SurfaceDetailHeader({
         <button
           type="button"
           onClick={() => setShowMoreMenu((prev) => !prev)}
-          className="w-8 h-8 rounded-lg hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors"
+          className="w-10 h-10 rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
           title="Tab options"
           aria-label="Tab options"
         >
-          <MoreHorizontal className="w-4 h-4" />
+          <MoreHorizontal className="w-5 h-5" />
         </button>
       </div>
 
       {showMoreMenu && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setShowMoreMenu(false)} />
-          <div className="absolute right-2.5 top-[calc(100%+4px)] z-50 w-48 rounded-lg bg-surface border border-line-strong shadow-2xl py-1 overflow-hidden">
+          <div className="absolute right-2.5 top-[calc(100%+4px)] z-50 w-52 rounded-xl bg-raised border border-line-strong shadow-2xl py-1 overflow-hidden">
             {canCreateSurface && (
               <button
                 type="button"
@@ -272,10 +272,10 @@ export function SurfaceDetailHeader({
                   setShowMoreMenu(false);
                   onOpenNewModal();
                 }}
-                className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-soft hover:text-fg hover:bg-raised transition-colors"
+                className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong transition-colors"
               >
                 <Plus className="w-3.5 h-3.5 text-muted" />
-                <span>New Tab</span>
+                <span>New tab</span>
               </button>
             )}
             {canRenameSurface && (
@@ -285,10 +285,10 @@ export function SurfaceDetailHeader({
                   setShowMoreMenu(false);
                   onRequestRename();
                 }}
-                className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-soft hover:text-fg hover:bg-raised transition-colors"
+                className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong transition-colors"
               >
                 <Pencil className="w-3.5 h-3.5 text-muted" />
-                <span>Rename Tab</span>
+                <span>Rename tab</span>
               </button>
             )}
             {canFork && (
@@ -298,10 +298,10 @@ export function SurfaceDetailHeader({
                   setShowMoreMenu(false);
                   onForkConversation();
                 }}
-                className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-soft hover:text-fg hover:bg-raised transition-colors"
+                className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong transition-colors"
               >
                 <GitFork className="w-3.5 h-3.5 text-muted" />
-                <span>Fork Conversation</span>
+                <span>Fork conversation</span>
               </button>
             )}
             <button
@@ -310,10 +310,10 @@ export function SurfaceDetailHeader({
                 setShowMoreMenu(false);
                 handleForceReload();
               }}
-              className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-soft hover:text-fg hover:bg-raised transition-colors"
+              className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5 text-muted" />
-              <span>Reload App</span>
+              <span>Reload app</span>
             </button>
             {canCloseSurface && (
               <button
@@ -322,10 +322,10 @@ export function SurfaceDetailHeader({
                   setShowMoreMenu(false);
                   onRequestClose();
                 }}
-                className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-status-err hover:bg-status-err/10 border-t border-line transition-colors"
+                className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-status-err hover:bg-status-err/10 border-t border-line transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Close Tab</span>
+                <span>Close tab</span>
               </button>
             )}
           </div>

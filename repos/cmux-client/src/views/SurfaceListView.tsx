@@ -1,21 +1,10 @@
 import { lazy, Suspense, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  GitBranch,
-  Globe,
-  MoreVertical,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Terminal,
-  X,
-} from "lucide-react";
+import { ChevronLeft, GitBranch, MoreVertical, Pencil, Plus, RefreshCw, X } from "lucide-react";
 import { shortPath } from "../components/chat/textUtils";
-import { AgentIcon } from "../components/common/AgentIcon";
+import { AgentStatus } from "../components/common/AgentStatus";
 import { agentDisplayName } from "../components/common/agentBrand";
 import { Pressable } from "../components/common/Pressable";
+import { SurfaceGlyph } from "../components/common/SurfaceGlyph";
 import { UnreadCountBadge } from "../components/common/UnreadCountBadge";
 import { CloseSurfaceDialog } from "../components/surface/CloseSurfaceDialog";
 import { NewSurfaceModal, type CreateSurfaceParams } from "../components/surface/NewSurfaceModal";
@@ -68,12 +57,12 @@ export function SurfaceListView({
 
   return (
     <div className="flex flex-col h-full w-full max-w-3xl lg:max-w-none mx-auto bg-bg text-fg">
-      <header className="flex items-center justify-between gap-2 px-2.5 min-h-[46px] bg-bg border-b border-line w-full shrink-0 select-none">
+      <header className="flex items-center justify-between gap-2 px-2 pt-[env(safe-area-inset-top,0px)] min-h-[calc(3.25rem+env(safe-area-inset-top,0px))] bg-bg border-b border-line w-full shrink-0 select-none">
         <div className="flex items-center gap-1 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
-            className="w-9 h-9 rounded-lg hover:bg-raised active:opacity-75 text-fg flex items-center justify-center transition-colors shrink-0"
+            className="w-10 h-10 rounded-lg hover:bg-raised active:bg-raised text-fg flex items-center justify-center transition-colors shrink-0"
             title="Back to Workspaces"
             aria-label="Back to Workspaces"
           >
@@ -81,10 +70,10 @@ export function SurfaceListView({
           </button>
 
           <div className="min-w-0 flex-1">
-            <h1 className="text-[14.5px] font-semibold text-fg truncate leading-tight">
+            <h1 className="text-[15px] font-semibold text-fg truncate leading-tight">
               {workspace.title}
             </h1>
-            <p className="text-[11.5px] text-dim font-mono truncate mt-0.5">
+            <p className="text-[12px] text-dim truncate mt-0.5">
               {shortPath(workspace.current_directory, 3)}
             </p>
           </div>
@@ -95,27 +84,27 @@ export function SurfaceListView({
             <button
               type="button"
               onClick={onRefresh}
-              className="w-8 h-8 rounded-lg hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors"
+              className="w-10 h-10 rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
               title="Refresh tabs"
               aria-label="Refresh tabs"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-4 h-4" />
             </button>
           )}
           <button
             type="button"
             onClick={() => setShowChanges(true)}
-            className="w-8 h-8 rounded-lg hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
+            className="w-10 h-10 rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
             title="Git changes"
             aria-label="Git changes"
           >
-            <GitBranch className="w-3.5 h-3.5 text-status-ok/85" />
+            <GitBranch className="w-4 h-4" />
           </button>
           {onCreateSurface && (
             <button
               type="button"
               onClick={() => setShowNewModal(true)}
-              className="h-8 px-2.5 rounded-lg bg-accent hover:bg-accent-strong active:opacity-80 text-bg text-[12.5px] font-medium inline-flex items-center gap-1 transition-colors"
+              className="h-9 px-3 mr-1 rounded-lg bg-accent hover:bg-accent-strong active:opacity-80 text-bg text-[13.5px] font-semibold inline-flex items-center gap-1 transition-colors"
               title="New Tab"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -133,74 +122,43 @@ export function SurfaceListView({
               <button
                 type="button"
                 onClick={() => setShowNewModal(true)}
-                className="h-9 px-3.5 rounded-lg bg-accent hover:bg-accent-strong text-bg text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors"
+                className="h-11 px-4 rounded-xl bg-accent hover:bg-accent-strong text-bg text-[14px] font-medium inline-flex items-center gap-1.5 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Open First Tab</span>
+                <Plus className="w-4 h-4" />
+                <span>Open first tab</span>
               </button>
             )}
           </div>
         ) : (
           workspace.surfaces.map((surf) => {
-            const hasAgent = Boolean(surf.agent);
-            const agentStatus = surf.agent?.status.toLowerCase();
+            const title = displaySurfaceTitle(surf.title);
+            const agentName = surf.agent && agentDisplayName(surf.agent.agent_kind);
+            // Say only what the title does not already say.
+            const detail = [
+              agentName === title ? null : agentName,
+              surf.selected ? "Open on your computer" : null,
+              surf.agent ? null : surf.tty,
+            ]
+              .filter(Boolean)
+              .join(" · ");
 
             return (
               <Pressable
                 key={surf.id || surf.ref}
                 onPress={() => onSelectSurface(surf)}
-                className="flex items-center justify-between px-4 py-2.5 hover:bg-surface/60 active:bg-surface cursor-pointer transition-colors group"
+                className="flex items-center justify-between pl-4 pr-1.5 py-1.5 min-h-[56px] hover:bg-surface/60 active:bg-surface cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1 pr-2">
-                  <div className="w-5 h-5 flex items-center justify-center text-muted shrink-0">
-                    {surf.surface_type === "markdown" ? (
-                      <FileText className="w-4 h-4 text-status-wait/85" />
-                    ) : surf.surface_type === "browser" ? (
-                      <Globe className="w-4 h-4 text-accent/85" />
-                    ) : hasAgent ? (
-                      <AgentIcon kind={surf.agent?.agent_kind} size={16} />
-                    ) : (
-                      <Terminal className="w-4 h-4 text-status-ok/80" />
-                    )}
-                  </div>
+                  <SurfaceGlyph surface={surf} size={20} />
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <h2 className="text-[13.5px] font-medium text-fg truncate">
-                        {displaySurfaceTitle(surf.title)}
-                      </h2>
+                      <h2 className="text-[14.5px] font-medium text-fg truncate">{title}</h2>
                       <UnreadCountBadge count={surf.unread_count} size="sm" />
-                      {surf.selected && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/15 text-accent-soft border border-accent/25 shrink-0">
-                          current
-                        </span>
-                      )}
                     </div>
-
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-dim">
-                      {hasAgent && (
-                        <span
-                          className={`inline-flex items-center gap-1 ${
-                            agentStatus === "waiting"
-                              ? "text-status-wait font-medium"
-                              : agentStatus === "error"
-                                ? "text-status-err font-medium"
-                                : agentStatus === "running"
-                                  ? "text-accent-soft font-medium"
-                                  : "text-muted"
-                          }`}
-                        >
-                          <span>{agentDisplayName(surf.agent?.agent_kind)}</span>
-                          <span className="text-dim">· {surf.agent?.status}</span>
-                        </span>
-                      )}
-                      {surf.tty && (
-                        <span className="font-mono text-dim">
-                          {hasAgent ? `· ${surf.tty}` : surf.tty}
-                        </span>
-                      )}
-                    </div>
+                    {detail && <p className="text-[12.5px] text-dim truncate">{detail}</p>}
                   </div>
+                  <AgentStatus status={surf.agent?.status} showIdle={Boolean(surf.agent)} />
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0 relative">
@@ -213,7 +171,7 @@ export function SurfaceListView({
                           cur === (surf.id || surf.ref) ? null : surf.id || surf.ref,
                         );
                       }}
-                      className="w-8 h-8 rounded-lg text-dim hover:text-fg hover:bg-raised flex items-center justify-center transition-colors"
+                      className="w-10 h-11 rounded-lg text-dim hover:text-fg hover:bg-raised flex items-center justify-center transition-colors"
                       title="Tab actions"
                       aria-label="Tab actions"
                       aria-expanded={menuFor === (surf.id || surf.ref)}
@@ -221,7 +179,6 @@ export function SurfaceListView({
                       <MoreVertical className="w-4 h-4" />
                     </button>
                   )}
-                  <ChevronRight className="w-4 h-4 text-dim" />
                   {menuFor === (surf.id || surf.ref) && (
                     <>
                       <div
@@ -231,7 +188,7 @@ export function SurfaceListView({
                           setMenuFor(null);
                         }}
                       />
-                      <div className="absolute right-5 top-9 z-50 w-40 rounded-lg bg-surface border border-line-strong shadow-2xl py-1 overflow-hidden">
+                      <div className="absolute right-2 top-11 z-50 w-44 rounded-xl bg-raised border border-line-strong shadow-2xl py-1 overflow-hidden">
                         {onRenameSurface && (
                           <button
                             type="button"
@@ -240,7 +197,7 @@ export function SurfaceListView({
                               setMenuFor(null);
                               setSurfaceToRename(surf);
                             }}
-                            className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-soft hover:text-fg hover:bg-raised"
+                            className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong"
                           >
                             <Pencil className="w-3.5 h-3.5 text-muted" />
                             <span>Rename</span>
@@ -254,7 +211,7 @@ export function SurfaceListView({
                               setMenuFor(null);
                               setSurfaceToClose(surf);
                             }}
-                            className="w-full min-h-[38px] px-3.5 flex items-center gap-2.5 text-[13px] font-medium text-status-err hover:bg-status-err/10"
+                            className="w-full min-h-[44px] px-3.5 flex items-center gap-3 text-[14px] font-medium text-status-err hover:bg-status-err/10"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Close tab</span>

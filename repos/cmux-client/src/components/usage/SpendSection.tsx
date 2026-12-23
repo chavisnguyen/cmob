@@ -14,7 +14,7 @@ import { useSpendSnapshot } from "../../state/useSpendSnapshot";
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-lg bg-surface border border-line px-3 py-2 min-w-0">
-      <div className="text-[10.5px] uppercase tracking-wider text-dim">{label}</div>
+      <div className="text-[10.5px] text-dim">{label}</div>
       <div className="text-[15px] font-semibold font-mono tabular-nums text-fg truncate">
         {value}
       </div>
@@ -33,7 +33,7 @@ function RankList({
   if (rows.length === 0) return null;
   return (
     <div className="space-y-2">
-      <h3 className="text-[11px] uppercase tracking-wider text-dim">{title}</h3>
+      <h3 className="text-[11px] text-dim">{title}</h3>
       {rows.map((r) => (
         <div key={r.key} className="space-y-1">
           <div className="flex items-baseline justify-between gap-2">
@@ -70,7 +70,7 @@ function DailyCost({ data, period, asOf }: { data: SpendData; period: SpendPerio
   const sym = data.currency.symbol;
   return (
     <div className="space-y-1.5">
-      <h3 className="text-[11px] uppercase tracking-wider text-dim">Daily cost</h3>
+      <h3 className="text-[11px] text-dim">Daily cost</h3>
       <ul className="space-y-1">
         {days.map((d) => {
           const { md, weekday } = dayLabel(d.date);

@@ -122,7 +122,7 @@ export function ChatBottomDock({
                     type="button"
                     disabled={answeringChoice !== null || !onAnswerDialog}
                     onClick={() => void handleDialogChoice(index)}
-                    className="w-full min-h-[34px] px-2.5 rounded-md border border-line bg-sidebar hover:bg-raised active:opacity-80 text-left text-[12.5px] text-fg disabled:opacity-50 flex items-center justify-between gap-2 transition-colors"
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-raised hover:bg-line-strong active:bg-line-strong text-left text-[14px] text-fg disabled:opacity-50 flex items-center justify-between gap-2 transition-colors"
                   >
                     <span className="truncate">{choice.label}</span>
                     {answeringChoice === index && (
@@ -134,7 +134,7 @@ export function ChatBottomDock({
                 <button
                   type="button"
                   onClick={onOpenTerminal}
-                  className="w-full min-h-[34px] px-2.5 rounded-md border border-line bg-sidebar hover:bg-raised text-[12.5px] text-fg transition-colors"
+                  className="w-full min-h-[44px] px-3 rounded-lg bg-raised hover:bg-line-strong text-[14px] text-fg transition-colors"
                 >
                   Answer in the Terminal tab
                 </button>
@@ -154,34 +154,38 @@ export function ChatBottomDock({
         )}
 
         {dock.kind === "permission" && (
-          <div className="rounded-lg bg-surface border border-status-wait/35 px-3 py-2 space-y-2">
+          <div className="rounded-xl bg-surface border border-status-wait/40 p-3 space-y-3">
             <div className="flex items-start gap-2 min-w-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-wait shrink-0 mt-1.5" />
-              <div className="min-w-0 flex-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-snug text-fg-soft font-mono">
-                {dock.awaiting.prompt || "Agent requested approval"}
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-medium text-status-wait">
+                  {agentDisplayName(agentKind)} needs your approval
+                </div>
+                <div className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-snug text-fg font-mono">
+                  {dock.awaiting.prompt || "Agent requested approval"}
+                </div>
               </div>
             </div>
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => void onInterrupt()}
                 disabled={isStopping || busyApproving}
-                className="h-7 px-2.5 bg-raised hover:bg-status-err/15 hover:text-status-err text-muted font-medium text-[12px] rounded-md transition-colors flex items-center gap-1 disabled:opacity-50"
+                className="h-11 bg-raised hover:bg-status-err/15 hover:text-status-err active:bg-status-err/15 text-fg font-medium text-[14.5px] rounded-lg transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
                 title="Deny"
               >
-                <X className="w-3 h-3" />
+                <X className="w-4 h-4" />
                 <span>Deny</span>
               </button>
               <button
                 type="button"
                 disabled={busyApproving || isStopping}
                 onClick={() => void handleApproveClick()}
-                className="h-7 px-3 bg-status-ok hover:opacity-90 disabled:opacity-60 text-bg font-medium text-[12px] rounded-md transition-opacity flex items-center gap-1"
+                className="h-11 bg-status-ok hover:opacity-90 active:opacity-80 disabled:opacity-60 text-bg font-semibold text-[14.5px] rounded-lg transition-opacity flex items-center justify-center gap-1.5"
               >
                 {busyApproving ? (
                   <Loader2 className="w-3 h-3 animate-spin" />
                 ) : (
-                  <Check className="w-3 h-3 stroke-[2.5]" />
+                  <Check className="w-4 h-4 stroke-[2.5]" />
                 )}
                 <span>{busyApproving ? "Approving…" : "Approve"}</span>
               </button>

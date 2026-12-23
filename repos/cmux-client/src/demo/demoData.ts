@@ -53,7 +53,7 @@ export const DEMO_WORKSPACES_MACBOOK: WorkspaceNode[] = [
     title: "cmux-mobile",
     pinned: true,
     selected: true,
-    status: "running",
+    status: "waiting",
     current_directory: "~/projects/cmux-mobile",
     color: "#38bdf8",
     snippet: "Allow Claude to execute bash command: npm run test?",
@@ -68,7 +68,7 @@ export const DEMO_WORKSPACES_MACBOOK: WorkspaceNode[] = [
         agent: {
           session_id: "demo-claude-s1",
           agent_kind: "claude",
-          status: "running",
+          status: "waiting",
         },
       },
       {

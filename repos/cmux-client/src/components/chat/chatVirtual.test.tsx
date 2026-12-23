@@ -218,7 +218,7 @@ describe("virtualized components SSR compatibility", () => {
     // Docked question card renders above composer with all 3 options + Write-in, while Thinking... is suppressed
     expect(html).toContain('data-testid="docked-prompt-card"');
     expect(html).toContain("(Recommended) Gom luôn vào gear-config");
-    expect(html).toContain("Write-in / Other…");
+    expect(html).toContain("Write your own answer");
     expect(html).not.toContain("Thinking...");
 
     // Inline ChatTurnRow renders compact receipt for Q1, Thought for 15s, and pending indicator for Q2

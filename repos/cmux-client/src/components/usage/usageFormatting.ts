@@ -1,4 +1,4 @@
-import type { ProviderUsage } from "../../protocol/rpc";
+import type { ProviderUsage, UsageBucket } from "../../protocol/rpc";
 
 export type UsageTone = "emerald" | "amber" | "rose";
 
@@ -47,6 +47,28 @@ export function windowLabel(minutes: number, fallback?: string): string {
   if (minutes >= 60 && minutes % 60 === 0 && minutes < 1440) return `${minutes / 60}h`;
   if (minutes >= 1440 && minutes % 1440 === 0) return `${minutes / 1440}d`;
   return fallback || "Quota";
+}
+
+export interface UsageBucketGroup {
+  name: string;
+  description?: string;
+  buckets: UsageBucket[];
+}
+
+/** Buckets under their model group, in the order the provider reports them. Rows are then labelled by window
+ * ("5h", "7d"): agy names its windows "… Limit Remaining" while `used_percent` is what was used. */
+export function groupUsageBuckets(buckets: readonly UsageBucket[]): UsageBucketGroup[] {
+  const groups = new Map<string, UsageBucketGroup>();
+  for (const b of buckets) {
+    const g = groups.get(b.group) ?? {
+      name: b.group,
+      description: b.group_description,
+      buckets: [],
+    };
+    g.buckets.push(b);
+    groups.set(b.group, g);
+  }
+  return [...groups.values()];
 }
 
 export interface QuotaWindow {

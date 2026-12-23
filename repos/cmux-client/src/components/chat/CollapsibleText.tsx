@@ -27,7 +27,7 @@ export const CollapsibleText = memo(function CollapsibleText({
   return (
     <div className="min-w-0">
       {plan.injected && (
-        <div className="flex items-center gap-1 mb-1 text-[11px] uppercase tracking-wider text-dim font-semibold">
+        <div className="flex items-center gap-1 mb-1 text-[11px] text-dim font-semibold">
           <Info className="w-3 h-3" aria-hidden="true" />
           <span>System message</span>
         </div>

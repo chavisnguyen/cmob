@@ -6,7 +6,7 @@ import { DesktopWorkspaceShell } from "./components/shell/DesktopWorkspaceShell"
 import { MobileWorkspaceShell } from "./components/shell/MobileWorkspaceShell";
 import { UsageSnapshotContext, useUsageSnapshot } from "./state/useUsageSnapshot";
 import { INITIAL_TURN_PAGE_SIZE } from "./domain/chat/transcriptReducer";
-import { totalUnreadNotifications } from "./domain/workspaceTree";
+import { surfaceIdentity, totalUnreadNotifications } from "./domain/workspaceTree";
 import { peekCachedWorkspaces } from "./hosts/workspaceCache";
 import { installGlobalButtonHaptics } from "./native/haptics";
 import { useIsDesktop } from "./native/useMediaQuery";
@@ -70,8 +70,8 @@ export function App() {
   const pendingCrossHostJumpRef = useRef<string | null>(null);
 
   const handleJumpToSurface = useCallback(
-    (targetSurfaceId: string): boolean => {
-      const matched = nav.jumpToSurfaceInList(workspacesListRef.current, targetSurfaceId);
+    (targetSurfaceId: string, opts?: { fromHome?: boolean }): boolean => {
+      const matched = nav.jumpToSurfaceInList(workspacesListRef.current, targetSurfaceId, opts);
       if (matched) {
         dismissToastsForSurfaceRef.current(matched);
         return true;
@@ -214,17 +214,17 @@ export function App() {
   return (
     <UsageSnapshotContext.Provider value={usageState.snapshot}>
       <div className="flex flex-col h-full w-full max-w-full overflow-hidden bg-bg font-sans antialiased select-none lg:select-text">
-        {notifs.showIosPwaBanner && (
+        {notifs.showIosPwaBanner && nav.activeView === "workspaces" && (
           <div className="flex items-center justify-between gap-2 px-4 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 bg-bg border-b border-white/[0.08] text-[13px] text-fg-soft shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <Share2 className="w-4 h-4 text-accent-soft shrink-0" />
               <span className="leading-snug">
-                Tap Share then &apos;Add to Home Screen&apos; to enable PWA lock-screen push.
+                For lock-screen alerts, tap Share, then Add to Home Screen.
               </span>
             </div>
             <button
               type="button"
-              onClick={() => notifs.setShowIosPwaBanner(false)}
+              onClick={notifs.dismissIosPwaBanner}
               className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-muted hover:text-white flex items-center justify-center shrink-0"
               aria-label="Dismiss banner"
             >
@@ -235,7 +235,8 @@ export function App() {
 
         {!isDesktop && nav.activeView !== "detail" && (
           <div className="flex flex-col shrink-0 z-30">
-            {topBrandHeader}
+            {/* The tab list has its own header; stacking both wasted a row and hid which screen you are on. */}
+            {(nav.mainTab !== "workspaces" || nav.activeView === "workspaces") && topBrandHeader}
             {hostSession.connState === "error" && errorMessage && (
               <div className="mx-3 my-1.5 px-3 py-2 rounded-lg bg-status-err/10 border border-status-err/25 text-status-err text-[12px] flex items-center justify-between gap-2 animate-fade-in">
                 <span className="leading-tight">{errorMessage}</span>
@@ -306,6 +307,7 @@ export function App() {
               onRefreshWorkspaces={() => void fetchWorkspaces(true)}
               onSelectWorkspace={nav.selectWorkspace}
               onSelectSurface={nav.selectSurface}
+              onOpenSurface={(s) => handleJumpToSurface(surfaceIdentity(s), { fromHome: true })}
               onBackToWorkspaces={nav.backToWorkspaces}
               onBackToSurfaces={nav.backToSurfaces}
               onOpenPairModal={() => hostSession.setShowPairModal(true)}

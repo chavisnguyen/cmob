@@ -90,9 +90,7 @@ export function RenameSurfaceModal({
           )}
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-muted uppercase tracking-wider">
-              Tab Name
-            </label>
+            <label className="text-[11px] font-semibold text-muted">Tab Name</label>
             <input
               type="text"
               value={title}

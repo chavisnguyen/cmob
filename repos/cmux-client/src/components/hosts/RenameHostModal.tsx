@@ -62,9 +62,7 @@ export function RenameHostModal({
 
         <form onSubmit={handleSubmit} className="p-4 space-y-3.5 bg-bg">
           <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Display Name
-            </label>
+            <label className="text-[11px] font-semibold text-muted">Display Name</label>
             <input
               type="text"
               autoFocus

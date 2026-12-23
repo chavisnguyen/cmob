@@ -32,12 +32,12 @@ export function PrimaryTabNav({
               onSelectTab(id);
             }}
             aria-current={selected ? "page" : undefined}
-            className={`flex flex-col items-center justify-center gap-0.5 py-0.5 transition-colors ${
+            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
               selected ? "text-fg" : "text-dim hover:text-muted"
             }`}
           >
             <span className="relative inline-flex items-center justify-center">
-              <Icon className="w-[18px] h-[18px]" />
+              <Icon className="w-5 h-5" />
               {id === "workspaces" && unreadCount > 0 && (
                 <UnreadCountBadge
                   count={unreadCount}
@@ -46,7 +46,7 @@ export function PrimaryTabNav({
                 />
               )}
             </span>
-            <span className="text-[10.5px] font-medium tracking-tight">{label}</span>
+            <span className="text-[11px] font-medium">{label}</span>
           </button>
         );
       })}

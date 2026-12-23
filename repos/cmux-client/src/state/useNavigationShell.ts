@@ -155,7 +155,11 @@ export function useNavigationShell({
   useHistoryNavigation(handlePop);
 
   const jumpToSurfaceInList = useCallback(
-    (workspaces: readonly WorkspaceNode[], targetSurfaceId: string): SurfaceNode | null => {
+    (
+      workspaces: readonly WorkspaceNode[],
+      targetSurfaceId: string,
+      { fromHome = false }: { fromHome?: boolean } = {},
+    ): SurfaceNode | null => {
       for (const ws of workspaces) {
         const match = ws.surfaces.find((s) => matchesSurfaceId(s, targetSurfaceId));
         if (match) {
@@ -166,7 +170,9 @@ export function useNavigationShell({
           setSelectedSurface(match);
           setActiveView("detail");
           if (!isDesktopRef.current) {
-            showDetailEntry();
+            // Tapped on the home list: Back returns there. A notification jump goes through the tab list.
+            if (fromHome) pushView("detail");
+            else showDetailEntry();
           }
           return match;
         }

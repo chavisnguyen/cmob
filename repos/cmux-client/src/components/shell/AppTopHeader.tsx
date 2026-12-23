@@ -61,8 +61,6 @@ export function AppTopHeader({
       } relative bg-transparent border-b border-line shrink-0 select-none`}
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
-        <span className="text-[13px] font-semibold tracking-tight text-fg shrink-0">cmob</span>
-        <span className="text-dim text-[12px] select-none">/</span>
         <button
           type="button"
           onClick={onOpenHostSheet}
@@ -72,7 +70,7 @@ export function AppTopHeader({
               : "Switch computer"
           }
           aria-label={`Switch computer (${connState})`}
-          className="inline-flex items-center gap-1.5 min-w-0 max-w-[180px] px-1.5 py-0.5 rounded-[5px] hover:bg-raised text-[12px] font-medium text-fg-soft hover:text-fg transition-colors"
+          className="inline-flex items-center gap-1.5 min-w-0 max-w-[260px] px-1.5 h-9 rounded-lg hover:bg-raised active:bg-raised text-[15px] lg:text-[13px] font-semibold text-fg transition-colors"
         >
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -84,11 +82,11 @@ export function AppTopHeader({
             }`}
           />
           <span className="truncate">{activeHost?.name ?? "No computer"}</span>
-          <ChevronDown className="w-3 h-3 shrink-0 text-dim" />
+          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted" />
         </button>
         {isDemoMode() && (
-          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider bg-raised text-muted shrink-0">
-            demo
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] bg-raised text-muted shrink-0">
+            Demo
           </span>
         )}
       </div>
@@ -97,7 +95,7 @@ export function AppTopHeader({
         <button
           type="button"
           onClick={onToggleNotifications}
-          className={`w-7 h-7 rounded-[6px] hover:bg-raised flex items-center justify-center transition-colors ${
+          className={`w-10 h-10 lg:w-7 lg:h-7 rounded-lg hover:bg-raised active:bg-raised flex items-center justify-center transition-colors ${
             notifPermission === "granted"
               ? "text-muted hover:text-fg"
               : notifPermission === "denied"
@@ -108,27 +106,27 @@ export function AppTopHeader({
           aria-label="Notifications"
         >
           {notifPermission === "granted" ? (
-            <BellRing className="w-3.5 h-3.5" />
+            <BellRing className="w-[18px] h-[18px] lg:w-3.5 lg:h-3.5" />
           ) : (
-            <Bell className="w-3.5 h-3.5" />
+            <Bell className="w-[18px] h-[18px] lg:w-3.5 lg:h-3.5" />
           )}
         </button>
 
         <button
           type="button"
           onClick={() => setShowAppMenu((v) => !v)}
-          className="w-7 h-7 rounded-[6px] hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
+          className="w-10 h-10 lg:w-7 lg:h-7 rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
           title="Menu"
           aria-label="Menu"
           aria-expanded={showAppMenu}
         >
-          <MoreHorizontal className="w-4 h-4" />
+          <MoreHorizontal className="w-5 h-5 lg:w-4 lg:h-4" />
         </button>
 
         {showAppMenu && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setShowAppMenu(false)} />
-            <div className="absolute right-2.5 top-[calc(100%+4px)] z-50 w-52 rounded-lg bg-surface border border-line-strong shadow-2xl py-1 overflow-hidden">
+            <div className="absolute right-2.5 top-[calc(100%+4px)] z-50 w-56 rounded-xl bg-raised border border-line-strong shadow-2xl py-1 overflow-hidden">
               {[
                 { label: "Pair new computer", icon: Plus, run: onOpenPairModal },
                 { label: "Model usage", icon: Gauge, run: () => onSelectMainTab("usage") },
@@ -143,9 +141,9 @@ export function AppTopHeader({
                     setShowAppMenu(false);
                     run();
                   }}
-                  className="w-full min-h-[34px] px-3 flex items-center gap-2.5 text-[12.5px] font-medium text-fg-soft hover:text-fg hover:bg-raised transition-colors"
+                  className="w-full min-h-[44px] lg:min-h-[34px] px-3.5 flex items-center gap-3 text-[14px] lg:text-[12.5px] font-medium text-fg-soft hover:text-fg hover:bg-line-strong transition-colors"
                 >
-                  <Icon className="w-3.5 h-3.5 text-muted" />
+                  <Icon className="w-4 h-4 text-muted" />
                   <span>{label}</span>
                 </button>
               ))}

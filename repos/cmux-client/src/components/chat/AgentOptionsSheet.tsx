@@ -147,9 +147,7 @@ export function AgentOptionsSheet({
           {info?.mid_session === "command" && (
             <>
               <section className="space-y-1.5">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-dim">
-                  Model
-                </h3>
+                <h3 className="text-[12px] font-medium text-muted">Model</h3>
                 {info.models.map((m) => (
                   <button
                     key={m.id}
@@ -172,9 +170,7 @@ export function AgentOptionsSheet({
 
               {efforts.length > 0 && (
                 <section className="space-y-1.5">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-dim">
-                    Effort
-                  </h3>
+                  <h3 className="text-[12px] font-medium text-muted">Effort</h3>
                   <div className="flex flex-wrap gap-1.5">
                     {efforts.map((e) => (
                       <button

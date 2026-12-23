@@ -134,12 +134,14 @@ code {
   --color-line-strong: #383835;
   --color-fg: #ededeb;
   --color-fg-soft: #c9c8c3;
-  --color-muted: #8c8b85;
-  --color-dim: #62615c;
+  --color-muted: #a3a29b;
+  /* 4.5:1 on --color-surface: small secondary text must stay readable outdoors. */
+  --color-dim: #87867f;
   --color-accent: #d97757;
   --color-accent-strong: #e4896b;
   --color-accent-soft: #eaa48c;
-  --color-status-run: #d97757;
+  /* Accent is only for things you can press; "working" is blue so it never reads as amber "needs you". */
+  --color-status-run: #7fb0e6;
   --color-status-wait: #e0a458;
   --color-status-err: #e06b65;
   --color-status-ok: #68b07d;

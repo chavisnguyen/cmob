@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import { FileText, Globe, Plus, Terminal, X } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import type { SurfaceNode } from "../../protocol/rpc";
-import { AgentIcon } from "../common/AgentIcon";
+import { AgentStatus } from "../common/AgentStatus";
 import { agentDisplayName } from "../common/agentBrand";
 import { Pressable } from "../common/Pressable";
+import { SurfaceGlyph } from "../common/SurfaceGlyph";
 import { UnreadCountBadge } from "../common/UnreadCountBadge";
 import { displaySurfaceTitle } from "./surfaceTitle";
 
@@ -48,7 +49,7 @@ export function SurfaceSwitchSheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-7 h-7 rounded-md text-muted hover:text-fg hover:bg-raised flex items-center justify-center"
+            className="w-10 h-10 -mr-2 rounded-lg text-muted hover:text-fg hover:bg-raised flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
@@ -57,7 +58,6 @@ export function SurfaceSwitchSheet({
           {surfaces.map((surf) => {
             const id = surf.id || surf.ref;
             const active = id === activeSurfaceId;
-            const status = surf.agent?.status;
             return (
               <Pressable
                 key={id}
@@ -65,21 +65,11 @@ export function SurfaceSwitchSheet({
                   onSelect(surf);
                   onClose();
                 }}
-                className={`flex items-center gap-3 px-4 min-h-[48px] cursor-pointer transition-colors ${
+                className={`flex items-center gap-3 px-4 min-h-[52px] cursor-pointer transition-colors ${
                   active ? "bg-raised" : "hover:bg-surface/70 active:bg-surface"
                 }`}
               >
-                <div className="w-5 h-5 flex items-center justify-center shrink-0">
-                  {surf.surface_type === "markdown" ? (
-                    <FileText className="w-4 h-4 text-status-wait/85" />
-                  ) : surf.surface_type === "browser" ? (
-                    <Globe className="w-4 h-4 text-accent/85" />
-                  ) : surf.agent ? (
-                    <AgentIcon kind={surf.agent.agent_kind} size={16} />
-                  ) : (
-                    <Terminal className="w-4 h-4 text-status-ok/80" />
-                  )}
-                </div>
+                <SurfaceGlyph surface={surf} size={18} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <div className="text-[13.5px] font-medium text-fg truncate">
@@ -88,20 +78,11 @@ export function SurfaceSwitchSheet({
                     <UnreadCountBadge count={surf.unread_count} size="sm" />
                   </div>
                   <div className="text-[11.5px] text-muted truncate">
-                    {surf.agent
-                      ? `${agentDisplayName(surf.agent.agent_kind)} · ${status}`
-                      : surf.tty || "Terminal"}
+                    {surf.agent ? agentDisplayName(surf.agent.agent_kind) : surf.tty || "Terminal"}
                   </div>
                 </div>
-                {status === "running" && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-status-run animate-pulse shrink-0" />
-                )}
-                {status === "waiting" && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-status-wait shrink-0" />
-                )}
-                {active && (
-                  <span className="text-[11px] font-mono text-accent-soft shrink-0">current</span>
-                )}
+                <AgentStatus status={surf.agent?.status} />
+                {active && <Check className="w-4 h-4 text-fg shrink-0" aria-label="Current tab" />}
               </Pressable>
             );
           })}
@@ -113,10 +94,10 @@ export function SurfaceSwitchSheet({
               onNew();
               onClose();
             }}
-            className="w-full h-9 rounded-lg bg-accent hover:bg-accent-strong text-bg text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+            className="w-full h-11 rounded-xl bg-accent hover:bg-accent-strong text-bg text-[14px] font-medium flex items-center justify-center gap-1.5 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New Tab</span>
+            <span>New tab</span>
           </button>
         </div>
       </div>

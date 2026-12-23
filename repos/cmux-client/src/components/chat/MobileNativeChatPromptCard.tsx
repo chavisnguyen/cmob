@@ -139,10 +139,10 @@ export function MobileNativeChatPromptCard({
       role="region"
       aria-label="Agent question"
       data-testid="docked-prompt-card"
-      className="rounded-lg border border-line-strong bg-surface overflow-hidden"
+      className="rounded-xl border border-status-wait/40 bg-surface overflow-hidden"
     >
-      <div className="flex items-start justify-between gap-2 px-3 py-2 bg-sidebar border-b border-line">
-        <div className="flex items-start gap-2 min-w-0 flex-1">
+      <div className="flex items-center justify-between gap-2 pl-3 pr-1.5 pt-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {stepIndex > 0 ? (
             <button
               type="button"
@@ -154,19 +154,16 @@ export function MobileNativeChatPromptCard({
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
           ) : (
-            <MessageSquareMore className="w-3.5 h-3.5 text-status-wait shrink-0 mt-0.5" />
+            <MessageSquareMore className="w-3.5 h-3.5 text-status-wait shrink-0" />
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-status-wait">
               <span>{isMulti ? "Select all that apply" : "Question"}</span>
               {totalSteps > 1 && (
                 <span className="px-1.5 py-0.2 rounded bg-raised text-fg-soft font-mono tabular-nums">
                   {stepIndex + 1}/{totalSteps}
                 </span>
               )}
-            </div>
-            <div className="mt-0.5 text-[13px] font-medium text-fg leading-snug">
-              <NativeChatProse content={activeStep.question || awaiting.prompt} compact />
             </div>
           </div>
         </div>
@@ -176,7 +173,7 @@ export function MobileNativeChatPromptCard({
             onClick={() => setCollapsed(true)}
             title="Minimize question"
             aria-label="Minimize question"
-            className="w-6 h-6 rounded-[5px] hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
+            className="w-9 h-9 rounded-lg hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors"
           >
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
@@ -187,7 +184,7 @@ export function MobileNativeChatPromptCard({
               onClick={() => void onCancel()}
               title="Skip / Cancel"
               aria-label="Cancel question"
-              className="w-6 h-6 rounded-[5px] hover:bg-status-err/15 text-muted hover:text-status-err flex items-center justify-center transition-colors disabled:opacity-50"
+              className="w-9 h-9 rounded-lg hover:bg-status-err/15 text-muted hover:text-status-err flex items-center justify-center transition-colors disabled:opacity-50"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -195,7 +192,11 @@ export function MobileNativeChatPromptCard({
         </div>
       </div>
 
-      <div className="p-2 space-y-1 max-h-[44vh] overflow-y-auto scrollbar-sleek">
+      <div className="px-3 pb-1 max-h-[22vh] overflow-y-auto text-[14.5px] font-medium text-fg leading-snug">
+        <NativeChatProse content={activeStep.question || awaiting.prompt} compact />
+      </div>
+
+      <div className="p-2 space-y-1 max-h-[38vh] overflow-y-auto scrollbar-sleek">
         {options.map((opt, idx) => {
           const selected = selectedIndices.includes(idx);
           return (
@@ -204,25 +205,25 @@ export function MobileNativeChatPromptCard({
               type="button"
               disabled={submitting}
               onClick={() => handleOptionPress(idx)}
-              className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-md border text-left transition-colors disabled:opacity-60 ${
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 min-h-[44px] rounded-lg border text-left transition-colors disabled:opacity-60 ${
                 selected
                   ? "bg-accent/10 border-accent/55 text-fg"
-                  : "bg-sidebar/70 hover:bg-raised/60 border-line text-fg-soft"
+                  : "bg-raised hover:bg-line-strong active:bg-line-strong border-transparent text-fg"
               }`}
             >
               <span
-                className={`mt-0.5 text-[11px] font-mono tabular-nums shrink-0 w-4 text-right ${
+                className={`text-[12px] tabular-nums shrink-0 w-4 text-right ${
                   selected ? "text-accent-soft font-semibold" : "text-dim"
                 }`}
               >
                 {idx + 1}.
               </span>
-              <span className="flex-1 min-w-0 text-[12.5px] leading-snug break-words">
+              <span className="flex-1 min-w-0 text-[14px] leading-snug break-words">
                 <NativeChatProse content={opt} compact />
               </span>
               {isMulti ? (
                 <span
-                  className={`mt-0.5 w-4 h-4 rounded-[4px] flex items-center justify-center border shrink-0 ${
+                  className={`w-4 h-4 rounded-[4px] flex items-center justify-center border shrink-0 ${
                     selected ? "bg-accent border-accent text-bg" : "border-line-strong"
                   }`}
                 >
@@ -230,9 +231,7 @@ export function MobileNativeChatPromptCard({
                 </span>
               ) : (
                 selected &&
-                submitting && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-fg mt-0.5 shrink-0" />
-                )
+                submitting && <Loader2 className="w-3.5 h-3.5 animate-spin text-fg shrink-0" />
               )}
             </button>
           );
@@ -248,14 +247,14 @@ export function MobileNativeChatPromptCard({
                 ...(isMulti ? {} : { selectedIndices: [] }),
               })
             }
-            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-left transition-colors ${
+            className={`w-full flex items-center gap-2.5 px-3 min-h-[44px] rounded-lg border text-left transition-colors ${
               isOtherOpen
                 ? "bg-raised border-line-strong text-fg"
-                : "bg-transparent hover:bg-sidebar border-line text-muted"
+                : "bg-transparent hover:bg-raised border-transparent text-muted"
             }`}
           >
-            <PenLine className="w-3 h-3 text-dim shrink-0 ml-0.5" />
-            <span className="text-[12px] font-medium">Write-in / Other…</span>
+            <PenLine className="w-3.5 h-3.5 shrink-0 ml-0.5" />
+            <span className="text-[14px]">Write your own answer</span>
           </button>
         )}
 
@@ -289,14 +288,14 @@ export function MobileNativeChatPromptCard({
               placeholder="Type your custom answer…"
               rows={2}
               autoFocus
-              className="flex-1 bg-bg border border-line-strong rounded-md px-2.5 py-1.5 text-[12.5px] text-fg placeholder-dim focus:outline-none focus:border-accent/65 resize-none font-sans"
+              className="flex-1 bg-bg border border-line-strong rounded-md px-3 py-2 text-[16px] lg:text-[13px] text-fg placeholder-dim focus:outline-none focus:border-accent/65 resize-none font-sans"
             />
             {!isMulti && (
               <button
                 type="button"
                 disabled={submitting || !otherText.trim()}
                 onClick={() => void commitStepOrSubmit([], otherText)}
-                className="h-8 px-3 rounded-md bg-accent hover:bg-accent-strong text-bg font-medium text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-40 transition-colors"
+                className="h-11 px-4 rounded-lg bg-accent hover:bg-accent-strong text-bg font-medium text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-40 transition-colors"
               >
                 {submitting ? (
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -318,7 +317,7 @@ export function MobileNativeChatPromptCard({
             onClick={() =>
               void commitStepOrSubmit(selectedIndices, isOtherOpen ? otherText : undefined)
             }
-            className="h-7 px-3 rounded-md bg-accent hover:bg-accent-strong text-bg font-medium text-[12px] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
+            className="h-11 px-5 rounded-lg bg-accent hover:bg-accent-strong text-bg font-semibold text-[14px] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
           >
             {submitting ? (
               <Loader2 className="w-3 h-3 animate-spin" />

@@ -616,3 +616,13 @@ Replace the static mock in `RawTerminalView.tsx` with a high-fidelity **`Interac
 ## 2026-12-23: overlays vs the on-screen keyboard
 - Bug (user screenshot, iOS PWA): "New Tab" opened with the keyboard already up and the focused field hidden under it. Causes: (1) `NewSurfaceModal` stays mounted in `SurfaceDetailView`/`SurfaceListView` (`isOpen` toggles), so a previous "Custom Command" choice survived and its `autoFocus` input focused on the next opening; (2) every overlay uses `fixed inset-0`, which covers the layout viewport including the part under the keyboard, while `useVisualViewportVars` pins only `#root` to the visual viewport and blocks document scrolling, so iOS cannot scroll the field into view.
 - Fix: the dialog body mounts only while open (state resets each time); one CSS rule in `index.css` (`#root .fixed.inset-0`) sizes all 18 in-root overlays to `--app-top` / `--app-height`; the custom-command input scrolls itself into view after the keyboard settles. Not yet verified on a physical device.
+
+## FE renovation (2026-12-23)
+Problems were found on screenshots of the demo app (iPhone 15 WebKit, 1280px desktop), not guessed. Decisions to keep:
+- **Home answers "who needs me?"** `WorkspaceListView`: a "Needs you" block (`surfacesNeedingUser`: waiting, then error), then one group per workspace listing its agents. Agent rows open the chat directly; `jumpToSurfaceInList(..., { fromHome: true })` pushes only a "detail" entry so Back returns home. Notification jumps still go through the tab list.
+- **One status vocabulary**: `components/common/AgentStatus.tsx` (Needs you / Working / Error / Idle). `--color-status-run` is blue; the orange accent is only for pressable primary actions. `--color-dim`/`--color-muted` raised for contrast.
+- **One header per screen**: the tab list no longer stacks under the global header. The workspace colour is a small swatch, not a row gradient.
+- **New tab = one tap** (bottom sheet); model/effort and custom command are optional expansions.
+- **Questions/approvals**: 44px targets; the pending timeline row no longer repeats the question shown in the dock.
+- **Usage**: agy names windows "... Limit Remaining" (`cmux-gateway/src/services/usage/tests.rs:30`) while the gateway sends `used_percent`; the client showed "Remaining 21%" for 21% *used*. Rows are now labelled by window (`groupUsageBuckets`) and say "% used".
+- E2E: `e2e/home.e2e.ts`, `e2e/newTabModal.e2e.ts`.

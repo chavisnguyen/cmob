@@ -11,6 +11,8 @@ import { RPC_METHODS, type WorkspaceNode } from "../protocol/rpc";
 import { wsClient, type ConnectionState } from "../transport/wsClient";
 import { stripResolvedQueryParams } from "./useWorkspaceStore";
 
+const PWA_BANNER_DISMISSED_KEY = "cmux_pwa_banner_dismissed";
+
 export function useNotificationBridge({
   connState,
   workspaces,
@@ -32,6 +34,10 @@ export function useNotificationBridge({
     pushManager.getPermission(),
   );
   const [showIosPwaBanner, setShowIosPwaBanner] = useState(false);
+  const dismissIosPwaBanner = useCallback(() => {
+    localStorage.setItem(PWA_BANNER_DISMISSED_KEY, "1");
+    setShowIosPwaBanner(false);
+  }, []);
   const pendingColdApproveRef = useRef<{ surfaceId: string; agent?: string } | null>(null);
 
   const approveSurfaceFromNotification = useCallback(
@@ -65,7 +71,7 @@ export function useNotificationBridge({
   // Initialize Service Worker, cold-start approve action, and SW click messages.
   useEffect(() => {
     void pushManager.registerServiceWorker();
-    if (pushManager.needsIosPwaInstall()) {
+    if (pushManager.needsIosPwaInstall() && !localStorage.getItem(PWA_BANNER_DISMISSED_KEY)) {
       setShowIosPwaBanner(true);
     }
 
@@ -202,7 +208,7 @@ export function useNotificationBridge({
   return {
     notifPermission,
     showIosPwaBanner,
-    setShowIosPwaBanner,
+    dismissIosPwaBanner,
     handleToggleNotifications,
   };
 }

@@ -143,7 +143,7 @@ export function DeviceListView({
   };
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto scrollbar-sleek bg-bg text-fg px-4 lg:px-8 pt-5 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] space-y-5 max-w-4xl mx-auto w-full">
+    <div className="flex flex-col h-full overflow-y-auto scrollbar-sleek bg-bg text-fg px-4 lg:px-8 pt-3 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] space-y-5 max-w-4xl mx-auto w-full">
       {!hideBack && (
         <button
           type="button"
@@ -155,12 +155,9 @@ export function DeviceListView({
         </button>
       )}
 
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[16px] font-semibold tracking-tight text-fg">Hosts &amp; Devices</h1>
-          <p className="text-[12px] text-muted mt-0.5">
-            Switch paired Macs or manage authorized mobile sessions
-          </p>
+          <h1 className="text-[15px] font-semibold text-fg">Hosts</h1>
         </div>
         <button
           type="button"
@@ -168,7 +165,7 @@ export function DeviceListView({
             haptic("light");
             setShowPairModal(true);
           }}
-          className="h-8 px-3 rounded-lg bg-accent hover:bg-accent-strong text-bg text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="h-9 px-3 rounded-lg bg-accent hover:bg-accent-strong text-bg text-[13.5px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Pair</span>
@@ -178,11 +175,9 @@ export function DeviceListView({
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
         <div className="space-y-5">
           <section className="space-y-2">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-dim px-0.5">
-              Paired Computers ({hosts.length})
-            </h2>
+            <h2 className="text-[12px] font-medium text-muted px-0.5">Computers</h2>
 
-            <div className="rounded-xl bg-sidebar border border-line divide-y divide-line overflow-hidden">
+            <div className="rounded-xl bg-surface divide-y divide-line overflow-hidden">
               {hosts.length === 0 && (
                 <div className="p-4 text-center text-[12.5px] text-muted">
                   No computers yet. Click Pair to add one.
@@ -209,6 +204,8 @@ export function DeviceListView({
                             {host.name}
                           </span>
                           <HostVersionBadge version={host.gatewayVersion} />
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 min-w-0">
                           {isActive && (
                             <span
                               className={`inline-flex items-center gap-1 text-[11px] font-medium capitalize shrink-0 ${
@@ -223,9 +220,7 @@ export function DeviceListView({
                               {connState}
                             </span>
                           )}
-                        </div>
-                        <div className="text-[11.5px] font-mono text-dim truncate mt-0.5">
-                          {host.endpoint}
+                          <span className="text-[12px] text-dim truncate">{host.endpoint}</span>
                         </div>
                       </div>
                     </div>
@@ -238,7 +233,7 @@ export function DeviceListView({
                             haptic("light");
                             onSelectHost(host);
                           }}
-                          className="h-7 px-2.5 rounded-md bg-raised hover:bg-line-strong text-fg text-[12px] font-medium transition-colors cursor-pointer"
+                          className="h-9 px-3 rounded-lg bg-raised hover:bg-line-strong text-fg text-[13px] font-medium transition-colors cursor-pointer"
                         >
                           Switch
                         </button>
@@ -250,7 +245,7 @@ export function DeviceListView({
                           haptic("light");
                           setEditingHost(host);
                         }}
-                        className="w-8 h-8 rounded-md hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors cursor-pointer"
+                        className="w-10 h-10 rounded-lg hover:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors cursor-pointer"
                         aria-label={`Rename ${host.name}`}
                         title="Rename"
                       >
@@ -260,7 +255,7 @@ export function DeviceListView({
                       <button
                         type="button"
                         onClick={() => handleDeleteHost(host)}
-                        className={`h-8 min-w-[32px] px-2 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                        className={`h-10 min-w-[40px] px-2 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
                           confirmDeleteId === host.id
                             ? "bg-status-err text-white font-medium text-[11.5px]"
                             : "hover:bg-status-err/15 text-muted hover:text-status-err"
@@ -291,12 +286,10 @@ export function DeviceListView({
         <div className="space-y-5">
           <section className="space-y-2">
             <div className="px-0.5">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-dim">
-                Authorized Devices
-              </h2>
+              <h2 className="text-[12px] font-medium text-muted">Devices with access</h2>
             </div>
 
-            <div className="rounded-xl bg-sidebar border border-line divide-y divide-line overflow-hidden">
+            <div className="rounded-xl bg-surface divide-y divide-line overflow-hidden">
               {!authorizedDevices ? (
                 <div className="p-4 text-center text-[12px] text-dim">
                   Connect to a gateway to view authorized client devices.
@@ -323,7 +316,7 @@ export function DeviceListView({
                     <button
                       type="button"
                       onClick={() => void handleRevoke(dev.id)}
-                      className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      className={`h-9 px-3 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
                         revokeArmed === dev.id
                           ? "bg-status-err text-white"
                           : "bg-raised hover:bg-status-err/15 text-muted hover:text-status-err"
@@ -338,18 +331,16 @@ export function DeviceListView({
           </section>
 
           <section className="space-y-2">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-dim px-0.5">
-              Notifications
-            </h2>
-            <div className="rounded-xl bg-sidebar border border-line p-3.5">
+            <h2 className="text-[12px] font-medium text-muted px-0.5">Notifications</h2>
+            <div className="rounded-xl bg-surface p-3.5">
               <NotificationPrefs />
             </div>
           </section>
 
-          <section className="rounded-xl bg-sidebar border border-line p-3.5 flex items-start gap-3">
+          <section className="rounded-xl bg-surface p-3.5 flex items-start gap-3">
             <QrCode className="w-4 h-4 text-muted shrink-0 mt-0.5" />
             <div className="space-y-1 min-w-0 flex-1">
-              <div className="text-[13px] font-medium text-fg">Connect Another Mac</div>
+              <div className="text-[13px] font-medium text-fg">Connect another Mac</div>
               <p className="text-[12px] text-muted leading-relaxed">
                 Run{" "}
                 <code className="px-1.5 py-0.5 rounded bg-surface border border-line text-fg font-mono text-[11.5px]">

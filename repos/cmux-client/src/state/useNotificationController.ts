@@ -89,7 +89,7 @@ export function useNotificationController({
 
   useEffect(() => subscribeLocalNotificationPrefs(setLocalPrefs), []);
 
-  const { notifPermission, showIosPwaBanner, setShowIosPwaBanner, handleToggleNotifications } =
+  const { notifPermission, showIosPwaBanner, dismissIosPwaBanner, handleToggleNotifications } =
     useNotificationBridge({
       connState,
       workspaces,
@@ -237,7 +237,7 @@ export function useNotificationController({
   return {
     notifPermission,
     showIosPwaBanner,
-    setShowIosPwaBanner,
+    dismissIosPwaBanner,
     activeToasts,
     dismissToast,
     dismissToastsForSurface,

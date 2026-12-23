@@ -70,6 +70,30 @@ export function sameWorkspace(a: WorkspaceNode, b: WorkspaceNode): boolean {
   return true;
 }
 
+export type AgentStatusKind = "waiting" | "error" | "running" | "idle";
+
+/** Normalizes the gateway's surface/workspace status string for display. */
+export function agentStatusKind(status: string | null | undefined): AgentStatusKind {
+  const s = status?.toLowerCase();
+  return s === "waiting" || s === "error" || s === "running" ? s : "idle";
+}
+
+export interface SurfaceInWorkspace {
+  workspace: WorkspaceNode;
+  surface: SurfaceNode;
+}
+
+/** Agents blocked on the user, across all workspaces: questions/approvals first, then errors. */
+export function surfacesNeedingUser(workspaces: readonly WorkspaceNode[]): SurfaceInWorkspace[] {
+  const pick = (kind: AgentStatusKind) =>
+    workspaces.flatMap((workspace) =>
+      workspace.surfaces
+        .filter((s) => s.agent && agentStatusKind(s.agent.status) === kind)
+        .map((surface) => ({ workspace, surface })),
+    );
+  return [...pick("waiting"), ...pick("error")];
+}
+
 /** Sum of unread notifications across all workspaces. */
 export function totalUnreadNotifications(workspaces: readonly WorkspaceNode[]): number {
   let total = 0;

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Loader2, Pin, QrCode, RefreshCw } from "lucide-react";
 import { plainSnippet, shortPath } from "../components/chat/textUtils";
+import { AgentStatus } from "../components/common/AgentStatus";
 import { Pressable } from "../components/common/Pressable";
+import { SurfaceGlyph } from "../components/common/SurfaceGlyph";
 import { UnreadCountBadge } from "../components/common/UnreadCountBadge";
-import type { WorkspaceNode } from "../protocol/rpc";
+import { displaySurfaceTitle } from "../components/surface/surfaceTitle";
+import { agentStatusKind, surfaceIdentity, surfacesNeedingUser } from "../domain/workspaceTree";
+import type { SurfaceNode, WorkspaceNode } from "../protocol/rpc";
 import type { ConnectionState } from "../transport/wsClient";
 
 interface WorkspaceListViewProps {
@@ -12,6 +16,8 @@ interface WorkspaceListViewProps {
   syncing?: boolean;
   onRefresh: () => void;
   onSelectWorkspace: (workspace: WorkspaceNode) => void;
+  /** Opens an agent's tab straight from the list, skipping the tab list. */
+  onOpenSurface?: (surface: SurfaceNode) => void;
   hostsCount?: number;
   connState?: ConnectionState;
   onPairHost?: () => void;
@@ -25,6 +31,7 @@ export function WorkspaceListView({
   syncing = false,
   onRefresh,
   onSelectWorkspace,
+  onOpenSurface,
   hostsCount,
   connState,
   onPairHost,
@@ -65,6 +72,7 @@ export function WorkspaceListView({
     !isConnecting;
 
   const isSidebar = hideOnboarding;
+  const needsUser = isSidebar ? [] : surfacesNeedingUser(workspaces);
 
   return (
     <div
@@ -72,69 +80,6 @@ export function WorkspaceListView({
         isSidebar ? "bg-sidebar" : "bg-bg"
       }`}
     >
-      {isSidebar ? (
-        <div className="flex items-center justify-between px-3.5 h-[30px] border-b border-line w-full shrink-0 select-none">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-dim">
-              Workspaces
-            </span>
-            <span className="text-[10.5px] font-mono text-dim tabular-nums">
-              {workspaces.length}
-            </span>
-            {workspaces.length > 0 && (syncing || isConnecting) && (
-              <span
-                role="status"
-                aria-live="polite"
-                data-testid="workspaces-syncing-pill"
-                className="inline-flex items-center gap-1 text-[10.5px] text-muted shrink-0"
-              >
-                <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading || hasNoHosts}
-            className="w-5 h-5 rounded hover:bg-raised text-dim hover:text-fg-soft flex items-center justify-center transition-colors disabled:opacity-40"
-            title="Refresh workspaces"
-            aria-label="Refresh workspaces"
-          >
-            <RefreshCw className={`w-2.5 h-2.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
-      ) : (
-        <header className="flex items-center justify-between px-4 h-[40px] bg-bg border-b border-line w-full shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <h1 className="text-[13.5px] font-semibold tracking-tight text-fg">Workspaces</h1>
-            <span className="text-[11.5px] text-dim font-mono tabular-nums">
-              {workspaces.length}
-            </span>
-            {workspaces.length > 0 && (syncing || isConnecting) && (
-              <span
-                role="status"
-                aria-live="polite"
-                data-testid="workspaces-syncing-pill"
-                className="inline-flex items-center gap-1 text-[11px] text-muted shrink-0"
-              >
-                <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
-                <span>{isConnecting ? "Connecting…" : "Syncing…"}</span>
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading || hasNoHosts}
-            className="w-7 h-7 rounded-[6px] hover:bg-raised active:opacity-75 text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40"
-            title="Refresh workspaces"
-            aria-label="Refresh workspaces"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </header>
-      )}
-
       <div
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
@@ -172,7 +117,7 @@ export function WorkspaceListView({
               <button
                 type="button"
                 onClick={onPairHost}
-                className="inline-flex items-center gap-2 px-4 min-h-[38px] rounded-lg bg-accent hover:bg-accent-strong text-bg text-[13px] font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-accent hover:bg-accent-strong text-bg text-[14px] font-medium transition-colors cursor-pointer"
               >
                 <QrCode className="w-3.5 h-3.5" />
                 <span>Connect Your Computer</span>
@@ -201,156 +146,204 @@ export function WorkspaceListView({
           </div>
         )}
 
-        {workspaces.length > 0 && (
-          <div className="divide-y divide-line/70">
-            {workspaces.map((ws) => {
-              const status = ws.status.toLowerCase();
-              const isRunning = status === "running";
-              const isWaiting = status === "waiting";
-              const isSelected = Boolean(selectedWorkspaceId && selectedWorkspaceId === ws.id);
-              const surfaceCount = ws.surfaces.length;
-
-              const rowColorStyle: React.CSSProperties | undefined = ws.color
-                ? {
-                    boxShadow: isSelected
-                      ? `inset 3px 0 0 ${ws.color}, inset 0 0 0 1px rgba(255, 255, 255, 0.06)`
-                      : `inset 3px 0 0 ${ws.color}`,
-                    backgroundImage: isSelected
-                      ? `linear-gradient(90deg, color-mix(in srgb, ${ws.color} 30%, transparent) 0%, color-mix(in srgb, ${ws.color} 11%, transparent) 52%, transparent 92%)`
-                      : `linear-gradient(90deg, color-mix(in srgb, ${ws.color} 17%, transparent) 0%, color-mix(in srgb, ${ws.color} 5%, transparent) 46%, transparent 80%)`,
-                  }
-                : isSelected
-                  ? {
-                      boxShadow:
-                        "inset 3px 0 0 var(--color-fg), inset 0 0 0 1px rgba(255, 255, 255, 0.06)",
-                    }
-                  : undefined;
-
-              if (isSidebar) {
-                return (
-                  <Pressable
-                    key={ws.id}
-                    onPress={() => onSelectWorkspace(ws)}
-                    aria-current={isSelected ? "true" : undefined}
-                    style={rowColorStyle}
-                    className={`flex flex-col px-3.5 py-2.5 cursor-pointer transition-colors group ${
-                      isSelected
-                        ? "bg-raised/60 text-fg"
-                        : "text-fg-soft hover:bg-surface/70 active:bg-raised/60"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        {ws.pinned && <Pin className="w-2.5 h-2.5 text-dim shrink-0" />}
-                        <h2
-                          className={`text-[13px] truncate leading-snug ${
-                            isSelected ? "font-semibold text-fg" : "font-medium text-fg/92"
-                          }`}
-                        >
-                          {ws.title}
-                        </h2>
-                        {isWaiting ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-status-wait shrink-0"
-                            title="Waiting for input"
-                          />
-                        ) : isRunning ? (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-status-run animate-pulse shrink-0"
-                            title="Running"
-                          />
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <UnreadCountBadge count={ws.unread_count} size="sm" />
-                        {surfaceCount > 0 && ws.unread_count === 0 && (
-                          <span className="text-[11px] font-mono text-dim tabular-nums">
-                            {surfaceCount}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-0.5 min-w-0">
-                      {ws.snippet ? (
-                        <p className="text-[11.5px] text-muted truncate leading-snug">
-                          {plainSnippet(ws.snippet)}
-                        </p>
-                      ) : (
-                        <p
-                          className="text-[11px] font-mono text-dim truncate leading-snug"
-                          title={ws.current_directory}
-                        >
-                          {shortPath(ws.current_directory)}
-                        </p>
+        {!isSidebar && needsUser.length > 0 && (
+          <section aria-labelledby="needs-you-heading" className="px-3 pt-3">
+            <h2 id="needs-you-heading" className="px-1 pb-1.5 text-[13px] font-semibold text-fg">
+              Needs you
+            </h2>
+            <div className="rounded-xl bg-status-wait/10 divide-y divide-status-wait/15 overflow-hidden">
+              {needsUser.map(({ workspace, surface }) => (
+                <button
+                  key={surfaceIdentity(surface)}
+                  type="button"
+                  onClick={() => onOpenSurface?.(surface)}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[52px] text-left active:bg-status-wait/10 transition-colors"
+                >
+                  <SurfaceGlyph surface={surface} size={20} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline gap-2 min-w-0">
+                      <span className="text-[14px] font-medium text-fg truncate">
+                        {displaySurfaceTitle(surface.title)}
+                      </span>
+                      <span className="text-[12px] text-muted truncate">{workspace.title}</span>
+                    </span>
+                    {/* The snippet belongs to the workspace, so it is only this agent's when it is the only one. */}
+                    {workspace.snippet &&
+                      workspace.surfaces.filter((s) => s.agent).length === 1 && (
+                        <span className="block text-[12.5px] text-fg-soft line-clamp-2 leading-snug">
+                          {plainSnippet(workspace.snippet)}
+                        </span>
                       )}
-                    </div>
-                  </Pressable>
-                );
-              }
+                  </span>
+                  {agentStatusKind(surface.agent?.status) === "error" && (
+                    <AgentStatus status="error" />
+                  )}
+                  <ChevronRight className="w-4 h-4 text-status-wait shrink-0" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
+        {(isSidebar || workspaces.length > 0) && (
+          <div
+            className={`flex items-center justify-between shrink-0 select-none ${isSidebar ? "px-3.5 h-[34px]" : "pl-4 pr-2 pt-2 h-[48px]"}`}
+          >
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h1
+                className={
+                  isSidebar
+                    ? "text-[12px] font-medium text-muted"
+                    : "text-[13px] font-semibold text-fg"
+                }
+              >
+                Workspaces
+              </h1>
+              <span className="text-[12px] text-dim tabular-nums">{workspaces.length}</span>
+              {workspaces.length > 0 && (syncing || isConnecting) && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  data-testid="workspaces-syncing-pill"
+                  className="inline-flex items-center gap-1 text-[12px] text-muted shrink-0"
+                >
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  {!isSidebar && <span>{isConnecting ? "Connecting…" : "Syncing…"}</span>}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading || hasNoHosts}
+              className={`${isSidebar ? "w-6 h-6" : "w-10 h-10"} rounded-lg hover:bg-raised active:bg-raised text-muted hover:text-fg flex items-center justify-center transition-colors disabled:opacity-40`}
+              title="Refresh workspaces"
+              aria-label="Refresh workspaces"
+            >
+              <RefreshCw
+                className={`${isSidebar ? "w-3 h-3" : "w-4 h-4"} ${loading ? "animate-spin" : ""}`}
+              />
+            </button>
+          </div>
+        )}
+
+        {workspaces.length > 0 && isSidebar && (
+          <div className="px-2 pb-2 space-y-0.5">
+            {workspaces.map((ws) => {
+              const isSelected = Boolean(selectedWorkspaceId && selectedWorkspaceId === ws.id);
               return (
                 <Pressable
                   key={ws.id}
                   onPress={() => onSelectWorkspace(ws)}
                   aria-current={isSelected ? "true" : undefined}
-                  style={rowColorStyle}
-                  className={`flex items-center justify-between px-4 py-3 cursor-pointer transition-colors group ${
-                    isSelected ? "bg-raised/60" : "hover:bg-surface/65 active:bg-raised/50"
+                  className={`rounded-lg px-2 py-2 cursor-pointer transition-colors ${
+                    isSelected ? "bg-raised" : "hover:bg-surface active:bg-raised"
                   }`}
                 >
-                  <div className="min-w-0 flex-1 pr-2 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        {ws.pinned && <Pin className="w-3 h-3 text-dim shrink-0" />}
-                        <h2 className="text-[14px] font-medium text-fg truncate leading-snug">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <WorkspaceSwatch color={ws.color} />
+                    <h2
+                      className={`text-[13px] truncate leading-snug flex-1 ${
+                        isSelected ? "font-semibold text-fg" : "font-medium text-fg-soft"
+                      }`}
+                    >
+                      {ws.title}
+                    </h2>
+                    {ws.pinned && <Pin className="w-3 h-3 text-dim shrink-0" />}
+                    <UnreadCountBadge count={ws.unread_count} size="sm" />
+                    <AgentStatus status={ws.status} />
+                  </div>
+                  <p
+                    className="mt-0.5 pl-4 text-[12px] text-dim truncate leading-snug"
+                    title={ws.current_directory}
+                  >
+                    {ws.snippet ? plainSnippet(ws.snippet) : shortPath(ws.current_directory)}
+                  </p>
+                </Pressable>
+              );
+            })}
+          </div>
+        )}
+
+        {workspaces.length > 0 && !isSidebar && (
+          <div className="px-3 pb-4 space-y-2">
+            {workspaces.map((ws) => {
+              const isSelected = Boolean(selectedWorkspaceId && selectedWorkspaceId === ws.id);
+              const agents = ws.surfaces.filter((s) => s.agent);
+              const tabCount = ws.surfaces.length;
+              return (
+                <div key={ws.id} className="rounded-xl bg-surface overflow-hidden">
+                  <Pressable
+                    onPress={() => onSelectWorkspace(ws)}
+                    aria-current={isSelected ? "true" : undefined}
+                    className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2.5 min-h-[48px] cursor-pointer active:bg-raised transition-colors"
+                  >
+                    <WorkspaceSwatch color={ws.color} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h2 className="text-[14.5px] font-semibold text-fg truncate leading-snug">
                           {ws.title}
                         </h2>
+                        {ws.pinned && <Pin className="w-3 h-3 text-dim shrink-0" />}
                         <UnreadCountBadge count={ws.unread_count} size="sm" />
                       </div>
-                      {surfaceCount > 0 && (
-                        <span className="text-[11px] font-mono text-dim shrink-0 tabular-nums">
-                          {surfaceCount} {surfaceCount === 1 ? "tab" : "tabs"}
-                        </span>
+                      {agents.length === 0 && (
+                        <p
+                          className="text-[12.5px] text-muted truncate leading-snug"
+                          title={ws.current_directory}
+                        >
+                          {ws.snippet ? plainSnippet(ws.snippet) : shortPath(ws.current_directory)}
+                        </p>
                       )}
                     </div>
+                    <span className="text-[12px] text-dim shrink-0 tabular-nums">
+                      {tabCount} {tabCount === 1 ? "tab" : "tabs"}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-dim shrink-0" aria-hidden="true" />
+                  </Pressable>
 
-                    {ws.snippet && (
-                      <p className="text-[12.5px] text-muted line-clamp-1 leading-snug">
-                        {plainSnippet(ws.snippet)}
-                      </p>
-                    )}
-
-                    <div className="flex items-center gap-2 min-w-0 text-[11px] leading-none pt-0.5">
-                      {isWaiting && (
-                        <span className="inline-flex items-center gap-1 font-medium text-status-wait shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-status-wait" />
-                          <span>Waiting</span>
+                  {agents.map((surface) => (
+                    <button
+                      key={surfaceIdentity(surface)}
+                      type="button"
+                      onClick={() => onOpenSurface?.(surface)}
+                      aria-label={`Open ${displaySurfaceTitle(surface.title)} in ${ws.title}`}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 min-h-[44px] border-t border-line-strong/50 text-left active:bg-raised transition-colors"
+                    >
+                      <SurfaceGlyph surface={surface} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13.5px] text-fg-soft truncate leading-snug">
+                          {displaySurfaceTitle(surface.title)}
                         </span>
-                      )}
-                      {isRunning && !isWaiting && (
-                        <span className="inline-flex items-center gap-1 font-medium text-accent-soft shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-status-run animate-pulse" />
-                          <span>Active</span>
-                        </span>
-                      )}
-                      <span
-                        className="truncate min-w-0 flex-1 text-dim font-mono"
-                        title={ws.current_directory}
-                      >
-                        {shortPath(ws.current_directory)}
+                        {ws.snippet &&
+                          agents.length === 1 &&
+                          agentStatusKind(surface.agent?.status) !== "waiting" && (
+                            <span className="block text-[12.5px] text-muted truncate leading-snug">
+                              {plainSnippet(ws.snippet)}
+                            </span>
+                          )}
                       </span>
-                    </div>
-                  </div>
-
-                  <ChevronRight className="w-4 h-4 text-dim group-hover:text-muted transition-colors shrink-0" />
-                </Pressable>
+                      <UnreadCountBadge count={surface.unread_count} size="sm" />
+                      <AgentStatus status={surface.agent?.status} showIdle />
+                    </button>
+                  ))}
+                </div>
               );
             })}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** The workspace's cmux colour as a small marker, so it identifies without competing with status. */
+function WorkspaceSwatch({ color }: { color?: string | null }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="w-2 h-2 rounded-[3px] shrink-0 bg-line-strong"
+      style={color ? { backgroundColor: color } : undefined}
+    />
   );
 }
