@@ -16,6 +16,8 @@ class Cmob < Formula
   # the formula for every platform tag; depends_on blocks unsupported installs.
   depends_on :macos
   depends_on arch: :arm64
+  # The release binary links Homebrew's libssl/libcrypto (web-push -> ece, isahc); check with `otool -L`.
+  depends_on "openssl@4"
   url "https://github.com/chavisnguyen/cmob/releases/download/v1.0.14/cmob-macos-arm64"
   sha256 "13c9150aeb6e9dab2b2a09876b6242a0b2b94b9156b001cd930414a64c6f0183"
 
