@@ -218,6 +218,8 @@ export interface SpendSnapshot {
   error?: string;
   data?: SpendData;
   updated_at: number;
+  /** Stale result: the gateway is re-reading codeburn in the background. */
+  refreshing?: boolean;
 }
 
 export type RpcMethod = (typeof RPC_METHODS)[keyof typeof RPC_METHODS];

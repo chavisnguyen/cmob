@@ -100,17 +100,49 @@ pub struct SpendSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<SpendData>,
     pub updated_at: u64,
+    /// `true` when `data` is stale and a background refresh is running.
+    #[serde(default)]
+    pub refreshing: bool,
 }
 
 #[derive(Default)]
 struct PeriodSlot {
-    snapshot: Option<SpendSnapshot>,
-    fetched_at_ms: u64,
+    /// Last result and when it was fetched (epoch ms). Never held across a fetch.
+    cached: Mutex<Option<(SpendSnapshot, u64)>>,
+    /// Held across a fetch: single-flight refresh.
+    refresh: Mutex<()>,
+}
+
+impl PeriodSlot {
+    async fn refresh(&self, period: &str, force: bool) -> SpendSnapshot {
+        let _guard = self.refresh.lock().await;
+        let previous = self.cached.lock().await.clone();
+        if !force
+            && let Some((snap, at)) = &previous
+            && is_fresh(*at)
+        {
+            return snap.clone();
+        }
+        let mut snap = fetch_spend(period).await;
+        // Do not let a transient failure evict a good cached result. The fetch time still advances,
+        // so a failing codeburn is retried once per TTL instead of on every read.
+        if snap.status != "ok"
+            && let Some((good, _)) = previous.filter(|(p, _)| p.status == "ok")
+        {
+            snap = good;
+        }
+        *self.cached.lock().await = Some((snap.clone(), now_ms()));
+        snap
+    }
+}
+
+fn is_fresh(fetched_at_ms: u64) -> bool {
+    now_ms().saturating_sub(fetched_at_ms) < CACHE_TTL_MS
 }
 
 #[derive(Clone, Default)]
 pub struct SpendService {
-    cache: Arc<Mutex<HashMap<String, Arc<Mutex<PeriodSlot>>>>>,
+    slots: Arc<Mutex<HashMap<&'static str, Arc<PeriodSlot>>>>,
 }
 
 impl SpendService {
@@ -118,33 +150,27 @@ impl SpendService {
         Self::default()
     }
 
+    /// Stale-while-revalidate, like `UsageService::get_snapshot`: codeburn takes seconds, so an expired
+    /// good result is returned at once (`refreshing: true`) while a background task replaces it.
     /// Returns `None` for a period outside [`ALLOWED_PERIODS`].
     pub async fn get_spend(&self, period: &str, force_refresh: bool) -> Option<SpendSnapshot> {
-        let period = ALLOWED_PERIODS.iter().find(|p| **p == period)?;
-        let slot = {
-            let mut map = self.cache.lock().await;
-            map.entry((*period).to_string()).or_default().clone()
-        };
-        // Holding the per-period lock across the fetch gives single-flight refresh.
-        let mut guard = slot.lock().await;
-        let now = now_ms();
-        if !force_refresh
-            && let Some(ref cached) = guard.snapshot
-            && now.saturating_sub(guard.fetched_at_ms) < CACHE_TTL_MS
-        {
-            return Some(cached.clone());
+        let period = ALLOWED_PERIODS.into_iter().find(|p| *p == period)?;
+        let slot = self.slots.lock().await.entry(period).or_default().clone();
+        if !force_refresh {
+            let cached = slot.cached.lock().await.clone();
+            if let Some((mut snap, at)) = cached {
+                if is_fresh(at) {
+                    return Some(snap);
+                }
+                if snap.status == "ok" {
+                    // Extra tasks queue on the refresh lock, then find the cache fresh and return.
+                    tokio::spawn(async move { slot.refresh(period, false).await });
+                    snap.refreshing = true;
+                    return Some(snap);
+                }
+            }
         }
-        let snap = fetch_spend(period).await;
-        // Do not let a transient failure evict a good cached result.
-        if snap.status != "ok"
-            && let Some(ref cached) = guard.snapshot
-            && cached.status == "ok"
-        {
-            return Some(cached.clone());
-        }
-        guard.fetched_at_ms = snap.updated_at;
-        guard.snapshot = Some(snap.clone());
-        Some(snap)
+        Some(slot.refresh(period, force_refresh).await)
     }
 }
 
@@ -202,6 +228,7 @@ async fn fetch_spend(period: &str) -> SpendSnapshot {
         error: Some(msg),
         data: None,
         updated_at: now,
+        refreshing: false,
     };
 
     let Some(runner) = find_runner() else {
@@ -231,7 +258,7 @@ async fn fetch_spend(period: &str) -> SpendSnapshot {
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     match parse_codeburn_status(&stdout, period) {
-        Some(data) => SpendSnapshot { status: "ok".into(), error: None, data: Some(data), updated_at: now },
+        Some(data) => SpendSnapshot { status: "ok".into(), error: None, data: Some(data), updated_at: now, refreshing: false },
         None => fail("error", "Unexpected codeburn output.".into()),
     }
 }
@@ -435,6 +462,31 @@ mod tests {
         assert_eq!(snap.status, "ok");
         let again = svc.get_spend("today", false).await.unwrap();
         assert_eq!(again.updated_at, snap.updated_at, "second call served from cache");
+    }
+
+    #[tokio::test]
+    async fn stale_result_is_served_without_waiting_for_the_refresh() {
+        let svc = SpendService::new();
+        let slot = svc.slots.lock().await.entry("today").or_default().clone();
+        let old = SpendSnapshot {
+            status: "ok".into(),
+            error: None,
+            data: parse_codeburn_status(SAMPLE, "today"),
+            updated_at: 1,
+            refreshing: false,
+        };
+        *slot.cached.lock().await = Some((old.clone(), 1));
+        // A refresh is in flight (and the lock keeps the spawned one from running codeburn).
+        let _in_flight = slot.refresh.lock().await;
+        let got = tokio::time::timeout(Duration::from_secs(1), svc.get_spend("today", false))
+            .await
+            .expect("must not wait for the refresh")
+            .unwrap();
+        assert!(got.refreshing);
+        assert_eq!(got.data, old.data);
+
+        *slot.cached.lock().await = Some((old, now_ms()));
+        assert!(!svc.get_spend("today", false).await.unwrap().refreshing);
     }
 
     #[tokio::test]
