@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Loader2, Pin, QrCode, RefreshCw } from "lucide-react";
+import { ChevronRight, Loader2, QrCode, RefreshCw } from "lucide-react";
 import { plainSnippet, shortPath } from "../components/chat/textUtils";
 import { AgentStatus } from "../components/common/AgentStatus";
 import { Pressable } from "../components/common/Pressable";
@@ -228,7 +228,7 @@ export function WorkspaceListView({
         )}
 
         {workspaces.length > 0 && isSidebar && (
-          <div className="px-2 pb-2 space-y-0.5">
+          <div className="border-t border-line divide-y divide-line/70">
             {workspaces.map((ws) => {
               const isSelected = Boolean(selectedWorkspaceId && selectedWorkspaceId === ws.id);
               return (
@@ -236,12 +236,12 @@ export function WorkspaceListView({
                   key={ws.id}
                   onPress={() => onSelectWorkspace(ws)}
                   aria-current={isSelected ? "true" : undefined}
-                  className={`rounded-lg px-2 py-2 cursor-pointer transition-colors ${
+                  style={workspaceTint(ws.color, isSelected)}
+                  className={`px-3.5 py-2 cursor-pointer transition-colors ${
                     isSelected ? "bg-raised" : "hover:bg-surface active:bg-raised"
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <WorkspaceSwatch color={ws.color} />
                     <h2
                       className={`text-[13px] truncate leading-snug flex-1 ${
                         isSelected ? "font-semibold text-fg" : "font-medium text-fg-soft"
@@ -249,12 +249,11 @@ export function WorkspaceListView({
                     >
                       {ws.title}
                     </h2>
-                    {ws.pinned && <Pin className="w-3 h-3 text-dim shrink-0" />}
                     <UnreadCountBadge count={ws.unread_count} size="sm" />
                     <AgentStatus status={ws.status} />
                   </div>
                   <p
-                    className="mt-0.5 pl-4 text-[12px] text-dim truncate leading-snug"
+                    className="mt-0.5 text-[12px] text-muted truncate leading-snug"
                     title={ws.current_directory}
                   >
                     {ws.snippet ? plainSnippet(ws.snippet) : shortPath(ws.current_directory)}
@@ -266,67 +265,78 @@ export function WorkspaceListView({
         )}
 
         {workspaces.length > 0 && !isSidebar && (
-          <div className="px-3 pb-4 space-y-2">
+          <div className="pb-4 space-y-3">
             {workspaces.map((ws) => {
               const isSelected = Boolean(selectedWorkspaceId && selectedWorkspaceId === ws.id);
               const agents = ws.surfaces.filter((s) => s.agent);
               const tabCount = ws.surfaces.length;
+              // Unread already shown on an agent row below is not repeated on the workspace.
+              const otherUnread =
+                (ws.unread_count ?? 0) - agents.reduce((n, s) => n + (s.unread_count ?? 0), 0);
               return (
-                <div key={ws.id} className="rounded-xl bg-surface overflow-hidden">
+                <div
+                  key={ws.id}
+                  style={ws.color ? { boxShadow: `inset 3px 0 0 ${ws.color}` } : undefined}
+                >
                   <Pressable
                     onPress={() => onSelectWorkspace(ws)}
                     aria-current={isSelected ? "true" : undefined}
-                    className="flex items-center gap-2.5 pl-3.5 pr-2.5 py-2.5 min-h-[48px] cursor-pointer active:bg-raised transition-colors"
+                    // Only the title row is tinted: neighbours can share a colour, so the band marks where each starts.
+                    style={workspaceTint(ws.color, true)}
+                    className="flex items-center gap-2 pl-4 pr-3 min-h-[44px] bg-surface cursor-pointer active:bg-white/5 transition-colors"
                   >
-                    <WorkspaceSwatch color={ws.color} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <h2 className="text-[14.5px] font-semibold text-fg truncate leading-snug">
-                          {ws.title}
-                        </h2>
-                        {ws.pinned && <Pin className="w-3 h-3 text-dim shrink-0" />}
-                        <UnreadCountBadge count={ws.unread_count} size="sm" />
-                      </div>
-                      {agents.length === 0 && (
-                        <p
-                          className="text-[12.5px] text-muted truncate leading-snug"
-                          title={ws.current_directory}
-                        >
-                          {ws.snippet ? plainSnippet(ws.snippet) : shortPath(ws.current_directory)}
-                        </p>
-                      )}
-                    </div>
-                    <span className="text-[12px] text-dim shrink-0 tabular-nums">
+                    <h2 className="text-[15.5px] font-semibold text-fg truncate leading-snug">
+                      {ws.title}
+                    </h2>
+                    <UnreadCountBadge count={otherUnread} size="sm" />
+                    <span className="ml-auto text-[12px] text-muted shrink-0 tabular-nums">
                       {tabCount} {tabCount === 1 ? "tab" : "tabs"}
                     </span>
-                    <ChevronRight className="w-4 h-4 text-dim shrink-0" aria-hidden="true" />
+                    <ChevronRight className="w-4 h-4 text-muted shrink-0" aria-hidden="true" />
                   </Pressable>
 
-                  {agents.map((surface) => (
-                    <button
-                      key={surfaceIdentity(surface)}
-                      type="button"
-                      onClick={() => onOpenSurface?.(surface)}
-                      aria-label={`Open ${displaySurfaceTitle(surface.title)} in ${ws.title}`}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 min-h-[44px] border-t border-line-strong/50 text-left active:bg-raised transition-colors"
+                  {agents.length === 0 && (
+                    <p
+                      className="pl-7 pr-4 py-2 text-[13px] text-muted truncate leading-snug"
+                      title={ws.current_directory}
                     >
-                      <SurfaceGlyph surface={surface} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13.5px] text-fg-soft truncate leading-snug">
-                          {displaySurfaceTitle(surface.title)}
+                      {ws.snippet ? plainSnippet(ws.snippet) : shortPath(ws.current_directory)}
+                    </p>
+                  )}
+
+                  {agents.map((surface) => {
+                    const unread = (surface.unread_count ?? 0) > 0;
+                    return (
+                      <button
+                        key={surfaceIdentity(surface)}
+                        type="button"
+                        onClick={() => onOpenSurface?.(surface)}
+                        aria-label={`Open ${displaySurfaceTitle(surface.title)} in ${ws.title}`}
+                        className="w-full flex items-center gap-2.5 pl-7 pr-4 py-1 min-h-[44px] text-left active:bg-white/5 transition-colors"
+                      >
+                        <SurfaceGlyph surface={surface} />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block text-[14px] truncate leading-snug ${
+                              unread ? "font-medium text-fg" : "text-fg-soft"
+                            }`}
+                          >
+                            {displaySurfaceTitle(surface.title)}
+                          </span>
+                          {ws.snippet &&
+                            agents.length === 1 &&
+                            agentStatusKind(surface.agent?.status) !== "waiting" && (
+                              <span className="block text-[12.5px] text-muted truncate leading-snug">
+                                {plainSnippet(ws.snippet)}
+                              </span>
+                            )}
                         </span>
-                        {ws.snippet &&
-                          agents.length === 1 &&
-                          agentStatusKind(surface.agent?.status) !== "waiting" && (
-                            <span className="block text-[12.5px] text-muted truncate leading-snug">
-                              {plainSnippet(ws.snippet)}
-                            </span>
-                          )}
-                      </span>
-                      <UnreadCountBadge count={surface.unread_count} size="sm" />
-                      <AgentStatus status={surface.agent?.status} showIdle />
-                    </button>
-                  ))}
+                        {/* Idle is the normal state and gets no label, so the ones that matter stand out. */}
+                        <AgentStatus status={surface.agent?.status} />
+                        <UnreadCountBadge count={surface.unread_count} size="sm" />
+                      </button>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -337,13 +347,12 @@ export function WorkspaceListView({
   );
 }
 
-/** The workspace's cmux colour as a small marker, so it identifies without competing with status. */
-function WorkspaceSwatch({ color }: { color?: string | null }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="w-2 h-2 rounded-[3px] shrink-0 bg-line-strong"
-      style={color ? { backgroundColor: color } : undefined}
-    />
-  );
+/** The workspace's cmux colour as a stripe and a fade: with several workspaces, colour is what tells them apart. */
+function workspaceTint(color: string | undefined, strong = false): React.CSSProperties | undefined {
+  if (!color) return undefined;
+  const mix = (pct: number) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
+  return {
+    boxShadow: `inset 3px 0 0 ${color}`,
+    backgroundImage: `linear-gradient(90deg, ${mix(strong ? 38 : 24)} 0%, ${mix(strong ? 16 : 8)} 52%, transparent 92%)`,
+  };
 }
