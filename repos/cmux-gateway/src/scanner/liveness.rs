@@ -175,6 +175,16 @@ impl WorkspaceRuntimeStore {
         meta.surface_workspace.get(canonical).cloned()
     }
 
+    pub fn surface_tty(&self, surface_id: &str) -> Option<String> {
+        let meta = self.inner.surface_meta.read().ok()?;
+        let canonical = meta
+            .ref_to_id
+            .get(surface_id)
+            .map(String::as_str)
+            .unwrap_or(surface_id);
+        meta.surface_tty.get(canonical).cloned()
+    }
+
     pub fn surface_for_tty(&self, tty: &str) -> Option<(String, String, Option<String>)> {
         let clean = tty.trim_start_matches("/dev/");
         let meta = self.inner.surface_meta.read().ok()?;

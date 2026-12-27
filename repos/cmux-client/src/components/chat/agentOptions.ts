@@ -37,7 +37,7 @@ export function widestEfforts(info: AgentOptionsInfo): EffortChoice[] {
   return best;
 }
 
-/** Resolves active model selection: `chosenModel` > transcript `currentModel` match > `default_model`. */
+/** Resolves active model selection: `chosenModel` > transcript `currentModel` match > `info.current_model` > `default_model`. */
 export function resolveSelectedModel(
   info: AgentOptionsInfo | null | undefined,
   chosenModel: string | null,
@@ -52,11 +52,38 @@ export function resolveSelectedModel(
     );
     if (exactOrSub) return exactOrSub.id;
   }
+  if (info.current_model) {
+    const cur = info.models.find((m) => m.id === info.current_model);
+    return cur ? cur.id : info.current_model;
+  }
   if (info.default_model) {
     const def = info.models.find((m) => m.id === info.default_model);
     return def ? def.id : info.default_model;
   }
   return null;
+}
+
+/** Partitions models into visible vs hidden rows, revealing hidden ones when selected or searching. */
+export function filterModelOptions(
+  models: readonly ModelOption[],
+  selectedModel: string | null,
+  query: string,
+  showHidden: boolean,
+): { visible: ModelOption[]; hiddenCount: number } {
+  const q = query.trim().toLowerCase();
+  let hiddenCount = 0;
+  const visible: ModelOption[] = [];
+  for (const m of models) {
+    const isHidden = Boolean(m.hidden);
+    if (isHidden) hiddenCount += 1;
+    if (q) {
+      const hay = `${m.id} ${m.label} ${m.description ?? ""}`.toLowerCase();
+      if (hay.includes(q)) visible.push(m);
+    } else if (!isHidden || showHidden || m.id === selectedModel) {
+      visible.push(m);
+    }
+  }
+  return { visible, hiddenCount };
 }
 
 /**

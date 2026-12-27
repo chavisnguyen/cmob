@@ -255,11 +255,13 @@ function NewSurfaceDialog({
                     className={FIELD}
                   >
                     <option value="">Default model</option>
-                    {optionsInfo?.models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
+                    {optionsInfo?.models
+                      .filter((m) => !m.hidden)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
                   </select>
                   {efforts.length > 0 && (
                     <select

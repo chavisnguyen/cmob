@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Loader2, SlidersHorizontal, X } from "lucide-react";
+import { Loader2, Search, SlidersHorizontal, X } from "lucide-react";
 import { fetchAgentOptions, setAgentOption } from "../../state/gatewayActions";
 import { useComposerState } from "../../state/useComposerState";
 import {
   effortAfterModelChange,
+  filterModelOptions,
   resolveDisplayedEfforts,
   resolveSelectedModel,
   type AgentOptionsInfo,
@@ -32,10 +33,12 @@ export function AgentOptionsSheet({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    fetchAgentOptions(agentKind)
+    fetchAgentOptions(agentKind, surfaceId)
       .then((r) => !cancelled && setInfo(r))
       .catch(
         (e) =>
@@ -44,7 +47,7 @@ export function AgentOptionsSheet({
     return () => {
       cancelled = true;
     };
-  }, [agentKind]);
+  }, [agentKind, surfaceId]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -54,7 +57,7 @@ export function AgentOptionsSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const apply = async (option: "model" | "effort" | "fast", value?: string) => {
+  const apply = async (option: "model" | "effort" | "fast" | "picker", value?: string) => {
     if (disabledMidSession) return;
     setBusy(`${option}:${value ?? ""}`);
     setError(null);
@@ -76,7 +79,11 @@ export function AgentOptionsSheet({
       if (option === "effort" && value) {
         updateComposer((prev) => ({ ...prev, chosenEffort: value }));
       }
-      setNote("Sent to the agent.");
+      setNote(
+        r.status === "resumed"
+          ? "Session resumed with the new setting."
+          : "Sent to the agent.",
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change the option.");
     } finally {
@@ -85,10 +92,18 @@ export function AgentOptionsSheet({
   };
 
   const selectedModel = resolveSelectedModel(info, chosenModel, currentModel);
-  const activeEffort = chosenEffort ?? info?.default_effort ?? null;
+  const activeEffort = chosenEffort ?? info?.current_effort ?? info?.default_effort ?? null;
   const efforts = info ? resolveDisplayedEfforts(info, selectedModel) : [];
-  const fastModel = info?.models.find((m) => m.id === selectedModel && m.fast);
+  const fastModel =
+    info?.agent_kind === "claude"
+      ? info.models.find((m) => m.id === selectedModel && m.fast)
+      : undefined;
   const actionsDisabled = busy !== null || disabledMidSession;
+  const showListUi = info?.mid_session === "command" || info?.mid_session === "resume";
+  const showSearch = Boolean(info && info.models.length >= 8);
+  const filtered = info
+    ? filterModelOptions(info.models, selectedModel, query, showHidden)
+    : { visible: [], hiddenCount: 0 };
 
   return (
     <div
@@ -130,13 +145,13 @@ export function AgentOptionsSheet({
           {info?.mid_session === "picker" && (
             <div className="space-y-3">
               <p className="text-[12.5px] text-fg-soft leading-relaxed">
-                {agentKind === "codex" ? "Codex" : "This agent"} selects its model and reasoning
-                effort via an interactive picker in the Terminal tab.
+                This agent selects its model and reasoning effort via an interactive picker in the
+                Terminal tab.
               </p>
               <button
                 type="button"
                 disabled={actionsDisabled}
-                onClick={() => void apply("model")}
+                onClick={() => void apply("picker")}
                 className="w-full h-9 rounded-lg bg-accent hover:bg-accent-strong disabled:opacity-50 text-[13px] font-medium text-bg transition-colors"
               >
                 {busy ? "Opening…" : "Open Model Picker"}
@@ -144,28 +159,63 @@ export function AgentOptionsSheet({
             </div>
           )}
 
-          {info?.mid_session === "command" && (
+          {showListUi && info && (
             <>
               <section className="space-y-1.5">
                 <h3 className="text-[12px] font-medium text-muted">Model</h3>
-                {info.models.map((m) => (
+                {showSearch && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-dim absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Search models…"
+                      aria-label="Search models"
+                      className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-sidebar border border-line text-[12.5px] text-fg placeholder-dim outline-none focus:border-accent/60"
+                    />
+                  </div>
+                )}
+                {filtered.visible.length === 0 ? (
+                  <p className="text-[12px] text-muted px-1 py-2">
+                    No models match “{query.trim()}”.
+                  </p>
+                ) : (
+                  filtered.visible.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={actionsDisabled}
+                      onClick={() => void apply("model", m.id)}
+                      className={`w-full text-left rounded-lg border px-3 py-2 disabled:opacity-50 transition-colors ${
+                        selectedModel === m.id
+                          ? "border-accent/55 bg-accent/10 text-fg"
+                          : "border-line bg-sidebar hover:bg-surface text-fg-soft"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium truncate">{m.label}</span>
+                        {m.hidden && (
+                          <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-raised text-muted">
+                            Hidden
+                          </span>
+                        )}
+                      </div>
+                      {m.description && (
+                        <div className="text-[11.5px] text-muted">{m.description}</div>
+                      )}
+                    </button>
+                  ))
+                )}
+                {!query.trim() && filtered.hiddenCount > 0 && (
                   <button
-                    key={m.id}
                     type="button"
-                    disabled={actionsDisabled}
-                    onClick={() => void apply("model", m.id)}
-                    className={`w-full text-left rounded-lg border px-3 py-2 disabled:opacity-50 transition-colors ${
-                      selectedModel === m.id
-                        ? "border-accent/55 bg-accent/10 text-fg"
-                        : "border-line bg-sidebar hover:bg-surface text-fg-soft"
-                    }`}
+                    onClick={() => setShowHidden((v) => !v)}
+                    className="w-full h-7 rounded-md text-[11.5px] font-medium text-muted hover:text-fg hover:bg-raised transition-colors"
                   >
-                    <div className="text-[13px] font-medium">{m.label}</div>
-                    {m.description && (
-                      <div className="text-[11.5px] text-muted">{m.description}</div>
-                    )}
+                    {showHidden ? "Fewer models" : `More models (${filtered.hiddenCount})`}
                   </button>
-                ))}
+                )}
               </section>
 
               {efforts.length > 0 && (
@@ -202,10 +252,35 @@ export function AgentOptionsSheet({
                 </button>
               )}
 
-              <p className="text-[11.5px] leading-relaxed text-dim">
-                Claude persists model and effort changes as defaults for future sessions on this
-                Mac.
-              </p>
+              {info.mid_session === "resume" && (
+                <div className="space-y-2 pt-0.5">
+                  <p className="text-[11.5px] leading-relaxed text-dim">
+                    {busy?.startsWith("model:") || busy?.startsWith("effort:")
+                      ? "Exiting and resuming Codex in this tab…"
+                      : "Switching restarts Codex in this tab with resume while keeping your session and flags."}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    onClick={() => void apply("picker")}
+                    className="w-full h-8 rounded-lg border border-line bg-sidebar hover:bg-raised disabled:opacity-50 text-[12px] font-medium text-fg-soft transition-colors"
+                  >
+                    Open Terminal /model picker
+                  </button>
+                </div>
+              )}
+
+              {info.agent_kind === "claude" && (
+                <p className="text-[11.5px] leading-relaxed text-dim">
+                  Claude persists model and effort changes as defaults for future sessions on this
+                  Mac.
+                </p>
+              )}
+              {info.agent_kind === "antigravity" && (
+                <p className="text-[11.5px] leading-relaxed text-dim">
+                  Antigravity saves model changes made with /model as your default.
+                </p>
+              )}
             </>
           )}
 

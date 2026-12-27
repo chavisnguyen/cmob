@@ -445,6 +445,8 @@ export interface ModelOption {
   efforts: EffortChoice[];
   /** `/fast` toggle (Claude Opus). */
   fast: boolean;
+  /** Hidden by default (e.g. Codex `visibility: "hide"`); shown when selected or searching. */
+  hidden?: boolean;
 }
 
 export interface AgentOptionsInfo {
@@ -452,5 +454,7 @@ export interface AgentOptionsInfo {
   models: ModelOption[];
   default_model?: string;
   default_effort?: string;
-  mid_session: "command" | "picker";
+  current_model?: string;
+  current_effort?: string;
+  mid_session: "command" | "resume" | "picker";
 }

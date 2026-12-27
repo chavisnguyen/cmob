@@ -108,4 +108,75 @@ impl WorkspaceService {
             .map(str::to_string);
         Some(valid_cwd)
     }
+
+    /// Resolves the active Codex session on `surface_id` along with its validated cwd, live PID,
+    /// and argv tokens so `mobile.chat.setOption` can exit and resume cleanly.
+    pub async fn lookup_codex_resume_target(
+        state: &AppState,
+        raw_surface_id: &str,
+    ) -> Result<CodexResumeTarget, String> {
+        let surface_id =
+            crate::services::session_state::SessionStateService::canonicalize_surface_id(
+                state,
+                raw_surface_id,
+            )
+            .await;
+        let runtime = state.runtime.clone();
+        tokio::task::spawn_blocking(move || {
+            let hook_index = HookStoreIndex::scan_dir(&HookStoreIndex::default_cmuxterm_dir());
+            let record = hook_index
+                .get_active_session_for_surface(&surface_id)
+                .ok_or_else(|| "No active Codex session found for this tab.".to_string())?;
+            if !crate::domain::agent_options::is_codex(record.resolved_agent_kind()) {
+                return Err("Active session in this tab is not Codex.".to_string());
+            }
+            let cwd = record
+                .cwd
+                .as_deref()
+                .filter(|c| {
+                    std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir()
+                })
+                .map(str::to_string)
+                .ok_or_else(|| "Codex session has no valid working directory.".to_string())?;
+
+            let tty = runtime.surface_tty(&surface_id);
+            let proc_match = record
+                .pid
+                .and_then(|pid| {
+                    crate::scanner::macos_proc::read_codex_argv_for_pid(pid)
+                        .map(|argv| (pid, argv))
+                })
+                .or_else(|| {
+                    tty.as_deref()
+                        .and_then(crate::scanner::macos_proc::find_codex_process_on_tty)
+                });
+
+            let (pid, argv) = match proc_match {
+                Some((p, a)) => (Some(p), a),
+                None => (record.pid.filter(|&p| crate::scanner::macos_proc::is_pid_alive(p)), Vec::new()),
+            };
+
+            Ok(CodexResumeTarget {
+                surface_id,
+                session_id: record.session_id.clone(),
+                cwd,
+                pid,
+                argv,
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub fn is_pid_alive(pid: u32) -> bool {
+        crate::scanner::macos_proc::is_pid_alive(pid)
+    }
+}
+
+pub struct CodexResumeTarget {
+    pub surface_id: String,
+    pub session_id: String,
+    pub cwd: String,
+    pub pid: Option<u32>,
+    pub argv: Vec<String>,
 }

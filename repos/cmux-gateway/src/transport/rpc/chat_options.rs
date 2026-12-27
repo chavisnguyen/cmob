@@ -13,7 +13,7 @@ pub async fn try_dispatch(req: &JsonRpcRequest, state: &AppState) -> Option<Json
     let resp = match req.method.as_str() {
         METHOD_CHAT_ANSWER_DIALOG => handle_answer_dialog(req, state).await,
         METHOD_CHAT_ANSWER_QUESTION => handle_answer_question(req, state).await,
-        METHOD_AGENT_OPTIONS => handle_agent_options(req).await,
+        METHOD_AGENT_OPTIONS => handle_agent_options(req, state).await,
         METHOD_CHAT_SET_OPTION => handle_set_option(req, state).await,
         METHOD_CHAT_FORK => handle_fork(req, state).await,
         _ => return None,
@@ -129,7 +129,7 @@ async fn handle_answer_question(req: &JsonRpcRequest, state: &AppState) -> JsonR
     }
 }
 
-async fn handle_agent_options(req: &JsonRpcRequest) -> JsonRpcResponse {
+async fn handle_agent_options(req: &JsonRpcRequest, state: &AppState) -> JsonRpcResponse {
     let Some(kind) = req.params.get("agent_kind").and_then(|v| v.as_str()) else {
         return JsonRpcResponse::error(
             Some(req.id.clone()),
@@ -138,11 +138,35 @@ async fn handle_agent_options(req: &JsonRpcRequest) -> JsonRpcResponse {
     };
     if crate::cmux::agent_options::is_antigravity(kind) {
         return match crate::cmux::agent_options::antigravity_options().await {
-            Ok(v) => JsonRpcResponse::result(req.id.clone(), v).unwrap(),
+            Ok(opts) => {
+                JsonRpcResponse::result(req.id.clone(), serde_json::to_value(opts).unwrap())
+                    .unwrap()
+            }
             Err(msg) => {
                 JsonRpcResponse::error(Some(req.id.clone()), JsonRpcError::internal_error(msg))
             }
         };
+    }
+    if crate::cmux::agent_options::is_codex(kind) {
+        let catalog_override = if let Some(surface) = req
+            .params
+            .get("surface_id")
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+        {
+            WorkspaceService::lookup_codex_resume_target(state, surface)
+                .await
+                .ok()
+                .and_then(|t| {
+                    crate::cmux::agent_options::extract_codex_model_catalog_path(&t.argv)
+                })
+                .map(std::path::PathBuf::from)
+        } else {
+            None
+        };
+        let opts = crate::cmux::agent_options::codex_options(catalog_override).await;
+        return JsonRpcResponse::result(req.id.clone(), serde_json::to_value(opts).unwrap())
+            .unwrap();
     }
     match crate::cmux::agent_options::options_for(kind) {
         Some(opts) => {
@@ -156,7 +180,7 @@ async fn handle_agent_options(req: &JsonRpcRequest) -> JsonRpcResponse {
 }
 
 async fn handle_set_option(req: &JsonRpcRequest, state: &AppState) -> JsonRpcResponse {
-    use crate::cmux::agent_options::{mid_session, MidSession};
+    use crate::cmux::agent_options::{build_codex_resume_command, mid_session, MidSession};
     let (Some(surface), Some(kind), Some(option)) = (
         req.params.get("surface_id").and_then(|v| v.as_str()).filter(|v| !v.is_empty()),
         req.params.get("agent_kind").and_then(|v| v.as_str()),
@@ -175,28 +199,127 @@ async fn handle_set_option(req: &JsonRpcRequest, state: &AppState) -> JsonRpcRes
         }
     };
     let bridge = &state.cmux_bridge;
-    let outcome = match &action {
-        MidSession::Command(text) => bridge
-            .submit_prompt(Some(surface), text, kind, true)
+    match action {
+        MidSession::Command(text) => match bridge
+            .submit_prompt(Some(surface), &text, kind, true)
             .await
-            .map(|_| "applied"),
-        MidSession::TypedPicker(text) => match bridge.ensure_no_startup_dialog(Some(surface)).await {
-            Ok(()) => match bridge.send_text(Some(surface), text).await {
-                Ok(()) => bridge.send_key(Some(surface), "enter").await.map(|_| "picker_opened"),
-                Err(e) => Err(e),
-            },
-            Err(e) => Err(e),
+        {
+            Ok(()) => JsonRpcResponse::result(
+                req.id.clone(),
+                serde_json::json!({ "status": "applied" }),
+            )
+            .unwrap(),
+            Err(e) => JsonRpcResponse::error(
+                Some(req.id.clone()),
+                JsonRpcError::internal_error(e.to_string()),
+            ),
         },
-    };
-    match outcome {
-        Ok(status) => {
-            JsonRpcResponse::result(req.id.clone(), serde_json::json!({ "status": status }))
-                .unwrap()
+        MidSession::TypedPicker(text) => match bridge.ensure_no_startup_dialog(Some(surface)).await {
+            Ok(()) => match bridge.send_text(Some(surface), &text).await {
+                Ok(()) => match bridge.send_key(Some(surface), "enter").await {
+                    Ok(()) => JsonRpcResponse::result(
+                        req.id.clone(),
+                        serde_json::json!({ "status": "picker_opened" }),
+                    )
+                    .unwrap(),
+                    Err(e) => JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::internal_error(e.to_string()),
+                    ),
+                },
+                Err(e) => JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                ),
+            },
+            Err(e) => JsonRpcResponse::error(
+                Some(req.id.clone()),
+                JsonRpcError::internal_error(e.to_string()),
+            ),
+        },
+        MidSession::Resume { model, effort } => {
+            // Warm surface metadata cache so TTY fallback works on a cold gateway.
+            let _ = WorkspaceService::get_surface(state, surface).await;
+            let target = match WorkspaceService::lookup_codex_resume_target(state, surface).await {
+                Ok(t) => t,
+                Err(msg) => {
+                    return JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::internal_error(msg),
+                    );
+                }
+            };
+            let Some(old_pid) = target.pid else {
+                return JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(
+                        "Could not locate the running Codex process in this tab. Open the Terminal /model picker instead.",
+                    ),
+                );
+            };
+            let cmd = match build_codex_resume_command(
+                &target.session_id,
+                &target.cwd,
+                &target.argv,
+                model.as_deref(),
+                effort.as_deref(),
+            ) {
+                Ok(c) => c,
+                Err(msg) => {
+                    return JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::invalid_params(msg),
+                    );
+                }
+            };
+            if let Err(e) = bridge.ensure_no_startup_dialog(Some(&target.surface_id)).await {
+                return JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                );
+            }
+            if let Err(e) = bridge
+                .submit_prompt(Some(&target.surface_id), "/exit", "codex", true)
+                .await
+            {
+                return JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                );
+            }
+            // Wait up to 8s for Codex to exit cleanly before typing the resume command into the shell.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while WorkspaceService::is_pid_alive(old_pid) {
+                if std::time::Instant::now() >= deadline {
+                    return JsonRpcResponse::error(
+                        Some(req.id.clone()),
+                        JsonRpcError::internal_error(
+                            "Codex did not exit in time; nothing was restarted.",
+                        ),
+                    );
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if let Err(e) = bridge.send_text(Some(&target.surface_id), &cmd).await {
+                return JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                );
+            }
+            if let Err(e) = bridge.send_key(Some(&target.surface_id), "enter").await {
+                return JsonRpcResponse::error(
+                    Some(req.id.clone()),
+                    JsonRpcError::internal_error(e.to_string()),
+                );
+            }
+            WorkspaceService::invalidate_tree_cache(state);
+            JsonRpcResponse::result(
+                req.id.clone(),
+                serde_json::json!({ "status": "resumed", "session_id": target.session_id }),
+            )
+            .unwrap()
         }
-        Err(e) => JsonRpcResponse::error(
-            Some(req.id.clone()),
-            JsonRpcError::internal_error(e.to_string()),
-        ),
     }
 }
 

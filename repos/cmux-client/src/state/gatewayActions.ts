@@ -30,17 +30,23 @@ export function proposeHostPairing(offer: PairingOffer): boolean {
   return wsClient.proposePairing(offer);
 }
 
-export function fetchAgentOptions(agentKind: string): Promise<AgentOptionsInfo> {
-  return wsClient.call<AgentOptionsInfo>(RPC_METHODS.AGENT_OPTIONS, { agent_kind: agentKind });
+export function fetchAgentOptions(
+  agentKind: string,
+  surfaceId?: string,
+): Promise<AgentOptionsInfo> {
+  return wsClient.call<AgentOptionsInfo>(RPC_METHODS.AGENT_OPTIONS, {
+    agent_kind: agentKind,
+    ...(surfaceId ? { surface_id: surfaceId } : {}),
+  });
 }
 
 export function setAgentOption(params: {
   surfaceId: string;
   agentKind: string;
-  option: "model" | "effort" | "fast";
+  option: "model" | "effort" | "fast" | "picker";
   value?: string;
-}): Promise<{ status: string }> {
-  return wsClient.call<{ status: string }>(
+}): Promise<{ status: string; session_id?: string }> {
+  return wsClient.call<{ status: string; session_id?: string }>(
     RPC_METHODS.CHAT_SET_OPTION,
     {
       surface_id: params.surfaceId,

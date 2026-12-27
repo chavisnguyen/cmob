@@ -78,8 +78,8 @@ fn resolve_tty_name(e_tdev: u32, cache: &mut HashMap<u32, Option<String>>) -> Op
 }
 
 /// Parses a `KERN_PROCARGS2` buffer (`[argc: i32][exec_path\0][padding \0*][argv[0]\0...argv[argc-1]\0]`)
-/// into a single space-joined command line matching `ps -o command=`.
-pub fn parse_kern_procargs2(buf: &[u8]) -> Option<String> {
+/// into exact argv tokens.
+pub fn parse_kern_procargs2_vec(buf: &[u8]) -> Option<Vec<String>> {
     if buf.len() < size_of::<libc::c_int>() {
         return None;
     }
@@ -111,11 +111,110 @@ pub fn parse_kern_procargs2(buf: &[u8]) -> Option<String> {
         args.push(String::from_utf8_lossy(&remain[..len]).into_owned());
         cursor += len + 1;
     }
-    if args.is_empty() {
-        None
-    } else {
-        Some(args.join(" "))
+    if args.is_empty() { None } else { Some(args) }
+}
+
+/// Parses a `KERN_PROCARGS2` buffer into a single space-joined command line matching `ps -o command=`.
+pub fn parse_kern_procargs2(buf: &[u8]) -> Option<String> {
+    parse_kern_procargs2_vec(buf).map(|args| args.join(" "))
+}
+
+/// Reads exact argv tokens for a live PID via `sysctl(KERN_PROCARGS2)`.
+pub fn read_pid_argv(pid: u32) -> Option<Vec<String>> {
+    let mut mib: [libc::c_int; 3] = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::pid_t];
+    let mut size: libc::size_t = 0;
+    let rc_len = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc_len != 0 || size < size_of::<libc::c_int>() {
+        return None;
     }
+    let alloc_len = size.min(64 * 1024);
+    let mut buf = vec![0u8; alloc_len];
+    let mut actual = alloc_len;
+    let rc_read = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast::<libc::c_void>(),
+            &mut actual,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc_read != 0 {
+        return None;
+    }
+    parse_kern_procargs2_vec(&buf[..actual.min(buf.len())])
+}
+
+/// Returns `true` when `pid` is currently alive and not a zombie process.
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let bsd_size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::pid_t,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut bsd as *mut libc::proc_bsdinfo).cast::<libc::c_void>(),
+            bsd_size,
+        )
+    };
+    got == bsd_size && bsd.pbi_status != DARWIN_SZOMB
+}
+
+fn normalize_codex_argv(argv: Vec<String>) -> Option<Vec<String>> {
+    let first = argv.first()?.rsplit('/').next().unwrap_or("");
+    if first == "codex" {
+        return Some(argv);
+    }
+    if (first == "node" || first == "nodejs" || first == "bun")
+        && argv
+            .get(1)
+            .and_then(|s| s.rsplit('/').next())
+            .is_some_and(|b| b == "codex" || b == "codex.js")
+    {
+        return Some(argv[1..].to_vec());
+    }
+    None
+}
+
+/// Finds the live Codex process attached to `tty` (without `/dev/`) and returns `(pid, argv)`.
+pub fn find_codex_process_on_tty(tty: &str) -> Option<(u32, Vec<String>)> {
+    let clean = tty.trim_start_matches("/dev/");
+    let entries = list_tty_processes()?;
+    let mut matches: Vec<(u32, u64, Vec<String>)> = Vec::new();
+    for entry in entries {
+        if entry.tty != clean || is_ambient_helper_process(&entry.command) {
+            continue;
+        }
+        if let Some(argv) = read_pid_argv(entry.pid).and_then(normalize_codex_argv) {
+            matches.push((entry.pid, entry.start_tvsec, argv));
+        }
+    }
+    matches
+        .into_iter()
+        .max_by_key(|(pid, start, _)| (*start, *pid))
+        .map(|(pid, _, argv)| (pid, argv))
+}
+
+/// Reads normalized Codex argv for `pid` when `pid` is actually a Codex process.
+pub fn read_codex_argv_for_pid(pid: u32) -> Option<Vec<String>> {
+    if !is_pid_alive(pid) {
+        return None;
+    }
+    read_pid_argv(pid).and_then(normalize_codex_argv)
 }
 
 type ArgvKey = (libc::pid_t, u64, u64, [libc::c_char; 16]);
