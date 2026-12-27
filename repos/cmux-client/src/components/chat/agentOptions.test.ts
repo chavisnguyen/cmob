@@ -44,7 +44,9 @@ describe("agent options", () => {
       agent_kind: "antigravity",
       mid_session: "command",
       current_model: "gemini-helium-high",
-      models: [{ id: "gemini-helium-high", label: "Gemini Helium (High)", efforts: [], fast: false }],
+      models: [
+        { id: "gemini-helium-high", label: "Gemini Helium (High)", efforts: [], fast: false },
+      ],
     };
     expect(resolveSelectedModel(agyInfo, null, undefined)).toBe("gemini-helium-high");
   });

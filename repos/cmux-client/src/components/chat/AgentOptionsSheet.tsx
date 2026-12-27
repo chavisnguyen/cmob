@@ -80,9 +80,7 @@ export function AgentOptionsSheet({
         updateComposer((prev) => ({ ...prev, chosenEffort: value }));
       }
       setNote(
-        r.status === "resumed"
-          ? "Session resumed with the new setting."
-          : "Sent to the agent.",
+        r.status === "resumed" ? "Session resumed with the new setting." : "Sent to the agent.",
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not change the option.");

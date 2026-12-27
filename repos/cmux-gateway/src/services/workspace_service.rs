@@ -140,6 +140,7 @@ impl WorkspaceService {
                 .ok_or_else(|| "Codex session has no valid working directory.".to_string())?;
 
             let tty = runtime.surface_tty(&surface_id);
+            #[cfg(target_os = "macos")]
             let proc_match = record
                 .pid
                 .and_then(|pid| {
@@ -150,10 +151,15 @@ impl WorkspaceService {
                     tty.as_deref()
                         .and_then(crate::scanner::macos_proc::find_codex_process_on_tty)
                 });
+            #[cfg(not(target_os = "macos"))]
+            let proc_match: Option<(u32, Vec<String>)> = {
+                let _ = tty;
+                None
+            };
 
             let (pid, argv) = match proc_match {
                 Some((p, a)) => (Some(p), a),
-                None => (record.pid.filter(|&p| crate::scanner::macos_proc::is_pid_alive(p)), Vec::new()),
+                None => (record.pid.filter(|&p| Self::is_pid_alive(p)), Vec::new()),
             };
 
             Ok(CodexResumeTarget {
@@ -169,7 +175,15 @@ impl WorkspaceService {
     }
 
     pub fn is_pid_alive(pid: u32) -> bool {
-        crate::scanner::macos_proc::is_pid_alive(pid)
+        #[cfg(target_os = "macos")]
+        {
+            crate::scanner::macos_proc::is_pid_alive(pid)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = pid;
+            false
+        }
     }
 }
 
