@@ -31,9 +31,8 @@ jobs:
           cache-dependency-path: repos/cmux-client/pnpm-lock.yaml
       - name: Install client dependencies
         run: cd repos/cmux-client && pnpm install --frozen-lockfile
-      - run: npm install -g vite-plus
       - name: Client checks and tests
-        run: cd repos/cmux-client && vp check && vp test --run
+        run: cd repos/cmux-client && pnpm exec vp check && pnpm exec vp test --run
       # Redundant Linux release `make build` skipped here; real macOS release binary is built & smoke-tested in `binary`.
       - name: Gateway tests
         run: cd repos/cmux-gateway && cargo test --all
