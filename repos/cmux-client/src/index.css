@@ -22,9 +22,10 @@ body {
   top: var(--app-top, 0px);
   left: 0;
   right: 0;
+  bottom: 0;
   width: 100%;
-  height: var(--app-height, 100dvh);
-  max-height: var(--app-height, 100dvh);
+  height: var(--app-height, auto);
+  max-height: var(--app-height, none);
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -40,8 +41,8 @@ body {
    centred dialog sits above the iOS/Android keyboard instead of half under it. */
 #root .fixed.inset-0 {
   top: var(--app-top, 0px);
-  bottom: auto;
-  height: var(--app-height, 100dvh);
+  bottom: 0;
+  height: var(--app-height, auto);
 }
 
 code,

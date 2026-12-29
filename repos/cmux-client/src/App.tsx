@@ -20,7 +20,6 @@ import { wsClient } from "./transport/wsClient";
 
 export function App() {
   const isDesktop = useIsDesktop();
-  useVisualViewportVars();
   useEffect(() => installGlobalButtonHaptics(), []);
   // Warm the chat markdown chunk right after first paint so opening any agent tab is instant.
   useEffect(() => {
@@ -97,6 +96,18 @@ export function App() {
     onResetForHostChange: resetForHostChange,
     onConnectedHostReady: () => void fetchWorkspacesRef.current(false),
   });
+
+  const anyModalOpen = Boolean(
+    hostSession.showHostSheet ||
+    hostSession.showPairModal ||
+    hostSession.pendingPairing ||
+    hostSession.showTokenModal ||
+    sidebarNewWs ||
+    sidebarCloseTarget ||
+    changesWs,
+  );
+  // Unmounting a focused composer or modal input does not reliably fire `focusout` in WebKit.
+  useVisualViewportVars(`${nav.mainTab}:${nav.activeView}:${anyModalOpen ? 1 : 0}`);
 
   const {
     workspaces,
