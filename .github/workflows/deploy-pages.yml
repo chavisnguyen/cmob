@@ -43,14 +43,11 @@ jobs:
           cd repos/cmux-client
           pnpm install --no-frozen-lockfile
 
-      - name: Install Vite+ CLI
-        run: npm install -g vite-plus
-
       - name: Run Client Checks & Unit Tests
         run: |
           cd repos/cmux-client
-          vp check
-          vp test --run
+          pnpm exec vp check
+          pnpm exec vp test --run
 
       - name: Build PWA Assets
         run: |
