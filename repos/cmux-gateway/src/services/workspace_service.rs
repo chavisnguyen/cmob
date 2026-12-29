@@ -181,8 +181,7 @@ impl WorkspaceService {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = pid;
-            false
+            std::path::Path::new(&format!("/proc/{pid}")).exists()
         }
     }
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use crate::protocol::event::AgentLifecycleState;
-use crate::scanner::macos_proc::is_pid_alive;
+use crate::services::workspace_service::WorkspaceService;
 
 /// Single session record stored in ~/.cmuxterm/*-hook-sessions.json
 /// Sources:
@@ -617,7 +617,7 @@ impl HookStoreIndex {
             let quiet = self.sessions_by_id.get(&entry.session_id).is_some_and(|r| {
                 entry.status_updated_at / 1000.0 > r.updated_at.unwrap_or(0.0) + HOOKS_QUIET_SECS
             });
-            if entry.kind != "bg" || !quiet || !is_pid_alive(entry.pid) {
+            if entry.kind != "bg" || !quiet || !WorkspaceService::is_pid_alive(entry.pid) {
                 continue;
             }
             self.sessions_by_id
@@ -822,7 +822,7 @@ impl HookStoreIndex {
         };
         // `/clear` or a restart leaves the old Claude record behind; cmux may keep naming it active. A record whose
         // process exited must not hide one that is still running. (A recycled pid only falls back to latest-wins.)
-        let claude_alive = |r: &HookSessionRecord| r.pid.is_none_or(is_pid_alive);
+        let claude_alive = |r: &HookSessionRecord| r.pid.is_none_or(WorkspaceService::is_pid_alive);
         let is_claude = |r: &HookSessionRecord| r.resolved_agent_kind() == "claude";
         let has_live_claude = list
             .iter()
