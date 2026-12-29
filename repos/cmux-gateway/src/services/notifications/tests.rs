@@ -93,6 +93,7 @@
             agent_kind: Some("claude".to_string()),
             tool_name: None,
             is_subagent: false,
+            reported_status: None,
         }
     }
 

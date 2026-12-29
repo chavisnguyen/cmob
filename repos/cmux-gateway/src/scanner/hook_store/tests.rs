@@ -55,6 +55,7 @@
             agent_kind: Some("antigravity".to_string()),
             tool_name: None,
             is_subagent: false,
+            reported_status: None,
         };
 
         index.sessions_by_workspace.entry("ws1".to_string()).or_default().push(record_running.clone());
@@ -647,6 +648,71 @@
         let idx = HookStoreIndex::scan_dir(&dir);
         let active = idx.get_active_session_for_surface("surf-1").expect("active session");
         assert_eq!(active.session_id, "real-session");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Live case (2026-12-29): `/clear` left an empty record whose process exited, while the real chat kept
+    /// running as a background session cmux's hooks no longer updated. Both records share one `updatedAt`.
+    #[test]
+    fn live_background_claude_session_wins_over_a_dead_cleared_one() {
+        let dir = std::env::temp_dir().join(format!("cmux_bg_claude_{}", uuid::Uuid::new_v4()));
+        let registry = dir.join("claude-sessions");
+        fs::create_dir_all(&registry).unwrap();
+        let hook_at = unix_now() - 6.0 * 86_400.0;
+        let mut dead = std::process::Command::new("true").spawn().unwrap();
+        let dead_pid = dead.id();
+        dead.wait().unwrap();
+        let me = std::process::id();
+        let record = |id: &str, pid: u32, at: f64, event: &str| {
+            serde_json::json!({"sessionId": id, "surfaceId": "surf", "workspaceId": "ws", "pid": pid,
+                "hookEventName": event, "agentLifecycle": "idle", "lastBody": "old body", "updatedAt": at})
+        };
+        let load = |sessions: serde_json::Value| {
+            let file = dir.join("claude-hook-sessions.json");
+            fs::write(&file, serde_json::json!({ "sessions": sessions }).to_string()).unwrap();
+            let mut idx = HookStoreIndex::default();
+            idx.load_file(&file, "claude");
+            idx.apply_claude_background_status(&registry);
+            idx
+        };
+        let write_status = |status: &str, kind: &str, at: f64| {
+            let body = serde_json::json!({"pid": me, "sessionId": "chat", "kind": kind, "status": status,
+                "statusUpdatedAt": at * 1000.0});
+            fs::write(registry.join(format!("{me}.json")), body.to_string()).unwrap();
+        };
+        let both = serde_json::json!({
+            "chat": record("chat", me, hook_at, "Stop"),
+            "cleared": record("cleared", dead_pid, hook_at + 1.0, "SessionStart"),
+        });
+
+        // Status comes from Claude itself, even for a turn that has been busy past the 30 min staleness cut-off.
+        for (status, expected) in [
+            ("busy", AgentLifecycleState::Working),
+            ("waiting", AgentLifecycleState::Waiting),
+            ("idle", AgentLifecycleState::Done),
+        ] {
+            write_status(status, "bg", unix_now() - 3_600.0);
+            let idx = load(both.clone());
+            let active = idx.get_active_session_for_surface("surf").unwrap();
+            assert_eq!(active.session_id, "chat");
+            assert_eq!(active.live_lifecycle(), expected, "{status}");
+            assert_eq!(active.last_body, None, "days-old hook text must not be shown as current");
+        }
+
+        // Hooks that keep up are more specific than the registry; interactive sessions always use hooks.
+        write_status("busy", "bg", hook_at + 5.0);
+        assert_eq!(load(both.clone()).sessions_by_id["chat"].live_lifecycle(), AgentLifecycleState::Done);
+        write_status("busy", "interactive", unix_now());
+        assert_eq!(load(both).sessions_by_id["chat"].live_lifecycle(), AgentLifecycleState::Done);
+
+        // A new Claude started in the tab while the background one lives on is the chat the user is having.
+        write_status("busy", "bg", unix_now());
+        let idx = load(serde_json::json!({
+            "chat": record("chat", me, hook_at, "Stop"),
+            "fresh": record("fresh", me, unix_now() - 60.0, "SessionStart"),
+        }));
+        assert_eq!(idx.get_active_session_for_surface("surf").unwrap().session_id, "fresh");
 
         let _ = fs::remove_dir_all(dir);
     }

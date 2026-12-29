@@ -926,6 +926,7 @@ mod tests {
             agent_kind: Some("claude".into()),
             tool_name: None,
             is_subagent: false,
+            reported_status: None,
         };
         hook_index
             .sessions_by_surface

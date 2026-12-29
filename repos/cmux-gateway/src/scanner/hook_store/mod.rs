@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use crate::protocol::event::AgentLifecycleState;
+use crate::scanner::macos_proc::is_pid_alive;
 
 /// Single session record stored in ~/.cmuxterm/*-hook-sessions.json
 /// Sources:
@@ -51,6 +52,10 @@ pub struct HookSessionRecord {
     /// True when this record belongs to a subagent/sidechain worker rather than the main chat.
     #[serde(skip)]
     pub is_subagent: bool,
+    /// Status Claude itself reports for a background session whose hooks have gone quiet
+    /// (`apply_claude_background_status`). Kept apart from `updated_at`, which decides the active session.
+    #[serde(skip)]
+    pub reported_status: Option<AgentLifecycleState>,
 }
 
 const STALE_AFTER_SECS: f64 = 30.0 * 60.0;
@@ -155,6 +160,9 @@ impl HookSessionRecord {
     /// - ref/orca/src/shared/agent-status/contracts/agent-status-types.ts:29-35
     /// - ref/orca/src/shared/agent-hook-listener/providers/antigravity-events.ts:80-125
     pub fn resolved_lifecycle(&self) -> AgentLifecycleState {
+        if let Some(status) = self.reported_status {
+            return status;
+        }
         // 1. Errors
         if let Some(event) = self.hook_event_name.as_deref() {
             if event == "StopFailure" {
@@ -278,6 +286,10 @@ impl HookSessionRecord {
         age: Option<f64>,
         process_alive: Option<bool>,
     ) -> AgentLifecycleState {
+        // Its age and transcript marks would be judged against the outdated hook time.
+        if let Some(status) = self.reported_status {
+            return status;
+        }
         let override_state = if matches!(base, AgentLifecycleState::Working | AgentLifecycleState::Waiting)
             && age.is_none_or(|a| a <= STALE_AFTER_SECS || base == AgentLifecycleState::Waiting)
         {
@@ -530,6 +542,13 @@ impl HookStoreIndex {
         }
         index.load_codex_turn_ledger(&dir.join("codex-turn-ledger.json"));
         index.reconcile_codex_clear_from_events(&dir.join("events.jsonl"));
+        // Not part of `stamps`: a change here is picked up within HOOK_DIR_MAX_TTL.
+        if let Some(claude_dir) = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
+        {
+            index.apply_claude_background_status(&claude_dir.join("sessions"));
+        }
 
         if let Ok(mut cache) = HOOK_DIR_CACHE.lock() {
             if cache.len() >= 16 {
@@ -559,6 +578,60 @@ impl HookStoreIndex {
             if !surface_id.is_empty() && !session_id.is_empty() {
                 self.surface_owners.insert(surface_id, session_id);
             }
+        }
+    }
+
+    /// Claude keeps `<config>/sessions/<pid>.json` for every running session. A background session
+    /// (`kind: "bg"`, viewed through `claude agents`) can outlive cmux's hooks for its surface, so once that
+    /// file is clearly newer than the last hook its `status` replaces the outdated hook state.
+    /// Only the values observed on disk are mapped; anything else keeps the hook state.
+    fn apply_claude_background_status(&mut self, registry: &Path) {
+        /// Hooks and status normally change together; hooks carry more detail (tool, prompt) and win then.
+        const HOOKS_QUIET_SECS: f64 = 60.0;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Entry {
+            pid: u32,
+            session_id: String,
+            kind: String,
+            status: String,
+            status_updated_at: f64,
+        }
+        for file in fs::read_dir(registry).into_iter().flatten().flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Some(entry) = fs::read_to_string(&path)
+                .ok()
+                .and_then(|c| serde_json::from_str::<Entry>(&c).ok())
+            else {
+                continue;
+            };
+            let status = match entry.status.as_str() {
+                "busy" => AgentLifecycleState::Working,
+                "waiting" => AgentLifecycleState::Waiting,
+                "idle" => AgentLifecycleState::Done,
+                _ => continue,
+            };
+            let quiet = self.sessions_by_id.get(&entry.session_id).is_some_and(|r| {
+                entry.status_updated_at / 1000.0 > r.updated_at.unwrap_or(0.0) + HOOKS_QUIET_SECS
+            });
+            if entry.kind != "bg" || !quiet || !is_pid_alive(entry.pid) {
+                continue;
+            }
+            self.sessions_by_id
+                .values_mut()
+                .chain(self.sessions_by_surface.values_mut().flatten())
+                .chain(self.sessions_by_workspace.values_mut().flatten())
+                .filter(|r| r.session_id == entry.session_id)
+                .for_each(|r| {
+                    r.reported_status = Some(status);
+                    r.hook_event_name = None;
+                    r.tool_name = None;
+                    r.last_body = None;
+                    r.last_subtitle = None;
+                });
         }
     }
 
@@ -692,6 +765,7 @@ impl HookStoreIndex {
                 agent_kind: Some("codex".to_string()),
                 tool_name: ev.tool_name.clone(),
                 is_subagent: false,
+                reported_status: None,
             };
 
             self.sessions_by_surface
@@ -746,6 +820,14 @@ impl HookStoreIndex {
                 .partial_cmp(&b_time)
                 .unwrap_or(std::cmp::Ordering::Equal)
         };
+        // `/clear` or a restart leaves the old Claude record behind; cmux may keep naming it active. A record whose
+        // process exited must not hide one that is still running. (A recycled pid only falls back to latest-wins.)
+        let claude_alive = |r: &HookSessionRecord| r.pid.is_none_or(is_pid_alive);
+        let is_claude = |r: &HookSessionRecord| r.resolved_agent_kind() == "claude";
+        let has_live_claude = list
+            .iter()
+            .any(|r| is_claude(r) && !r.is_subagent_session() && claude_alive(r));
+        let not_superseded = |r: &&HookSessionRecord| !(has_live_claude && is_claude(r) && !claude_alive(r));
         let mut current = self
             .surface_owners
             .get(surface_id)
@@ -755,6 +837,7 @@ impl HookStoreIndex {
                 list.iter()
                     .filter(|r| !r.is_subagent_session())
                     .filter(kind_matches)
+                    .filter(not_superseded)
                     .max_by(by_latest)
                     .or_else(|| list.iter().filter(kind_matches).max_by(by_latest))
             })?;

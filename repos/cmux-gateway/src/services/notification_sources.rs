@@ -152,6 +152,7 @@ pub fn collect_notification_sessions(
             agent_kind: Some("kiro".to_string()),
             tool_name: None,
             is_subagent: false,
+            reported_status: None,
         };
         apply_synthetic_lifecycle(&mut rec, kiro.lifecycle, kiro.turn_completed_at, kiro.last_subtitle);
         covered_surfaces.insert(surface_id);
